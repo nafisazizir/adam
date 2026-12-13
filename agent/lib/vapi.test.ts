@@ -39,7 +39,7 @@ test("the assistant speaks the briefing with Deepgram's ears and no office noise
 
 test("Adam's ElevenLabs voice speaks when there is one", () => {
   const voice = vapiAssistant(briefing, { ...line, elevenLabsVoiceId: "voice_1" }).voice;
-  assert.deepEqual(voice, { provider: "11labs", model: "eleven_v4_turbo", voiceId: "voice_1" });
+  assert.deepEqual(voice, { provider: "11labs", model: "eleven_v4_turbo", voiceId: "voice_1", stability: 0.5 });
 });
 
 test("placing a call returns Vapi's call id", async () => {

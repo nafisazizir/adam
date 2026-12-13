@@ -44,7 +44,7 @@ export function vapiLine(settings: {
 // Adam's ElevenLabs voice when there is one, so a Vapi call sounds like an ElevenLabs one.
 function vapiVoice(line: VapiLine) {
   return line.elevenLabsVoiceId
-    ? { provider: "11labs", model: "eleven_v4_turbo", voiceId: line.elevenLabsVoiceId }
+    ? { provider: "11labs", model: "eleven_v4_turbo", voiceId: line.elevenLabsVoiceId, stability: 0.5 }
     : { provider: "deepgram", model: "aura-2", voiceId: "apollo" };
 }
 

@@ -131,7 +131,14 @@ export function voiceAgentConfig(settings: VoiceAgentSettings, ids: AgentIds) {
           built_in_tools: { end_call: { name: "end_call", description: "", params: { system_tool_type: "end_call" } } },
         },
       },
-      ...(settings.voiceId && { tts: { voice_id: settings.voiceId } }),
+      tts: {
+        model_id: "eleven_v4_turbo",
+        expressive_mode: true,
+        stability: 0.5,
+        similarity_boost: 0.8,
+        text_normalisation_type: "elevenlabs",
+        ...(settings.voiceId && { voice_id: settings.voiceId }),
+      },
     },
     platform_settings: {
       auth: { enable_auth: true },
