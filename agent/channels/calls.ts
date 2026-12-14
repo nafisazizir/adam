@@ -1,10 +1,11 @@
 import { defineChannel, POST } from "eve/channels";
 
-import { callBriefing, declinedCallBriefing, isOwnerCaller } from "#lib/calls.js";
+import { callBriefing, declinedCallBriefing, withOwnerMemory } from "#lib/calls.js";
 import { describeCaller, noteCallStarted, relayCallEnded, relayCallRequest } from "#lib/call-relay.js";
 import { callsAskPath, callsEndedPath, callsStartPath, env } from "#lib/env.js";
 import { deliverHandoffEvent, isElevenLabsHandoffEvent, parseElevenLabsHandoffEnd } from "#lib/handoff-events.js";
-import { knownOwner } from "#lib/known-owner.js";
+import { admittedCallOwner, knownOwner } from "#lib/known-owner.js";
+import { readOwnerMemoryFacts } from "#lib/owner-memory.js";
 import { parseJson } from "#lib/qstash.js";
 import { formatUserDateTime } from "#lib/time.js";
 import {
@@ -43,13 +44,17 @@ export default defineChannel({
       if (!start) return invalidPayload();
 
       const localTime = formatUserDateTime(new Date());
-      if (!isOwnerCaller(start.callerNumber, await knownOwner())) {
+      const owner = admittedCallOwner(start.callerNumber, await knownOwner());
+      if (!owner) {
         console.warn(`[calls] declined a call from ${describeCaller(start.callerNumber)}; not the owner`);
         return Response.json(callStartResponse(declinedCallBriefing(localTime)));
       }
 
-      await noteCallStarted({ conversationId: start.conversationId ?? "unknown" }, args);
-      return Response.json(callStartResponse(callBriefing(localTime)));
+      const [facts] = await Promise.all([
+        readOwnerMemoryFacts(owner, request.signal),
+        noteCallStarted({ conversationId: start.conversationId ?? "unknown" }, args),
+      ]);
+      return Response.json(callStartResponse(withOwnerMemory(callBriefing(localTime), facts)));
     }),
 
     POST(callsAskPath, async (request, args) => {

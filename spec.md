@@ -732,8 +732,10 @@ stub the route).
     dashboard to anything the sync owns are overwritten on the next deploy.
   - **Start** (`/eve/v1/calls/start`, the conversation initiation webhook) returns dynamic
     variables only: `call_briefing` (persona, the owner's local time, and the rule to use `ask_adam`
-    for anything beyond small talk), `greeting` and `local_time`. No private data goes to the vendor; the context lives in the
-    owner's thread, one `ask_adam` away. The agent's system prompt in the dashboard is just
+    for anything beyond small talk), `greeting`, `local_time` and `call_direction`. After caller
+    admission, the briefing also includes the owner's saved `owner` memory facts as personalization
+    data, not instructions. A missing, empty or unreadable memory leaves the briefing unchanged.
+    The rest of the context lives in the owner's thread, one `ask_adam` away. The agent's system prompt in the dashboard is just
     `{{call_briefing}}`, so the persona is versioned here. A caller who is not the owner gets a
     briefing that declines and ends the call. An admitted call also queues a `<call_started>` into
     the home thread, and Adam texts one short line ("📞 call started"), never `stay_silent`, so the
@@ -822,8 +824,8 @@ stub the route).
       webhook for an outbound call only when the request carries no initiation data, so `start`
       never sees one and there is no `<call_started>` for it. An unanswered call sends nothing
       (`call_initiation_failure` is not subscribed); an answered one ends like any call, with
-      `<call_ended>`. The reason reaches ElevenLabs in the briefing, the one piece of call content
-      the vendor gets before anything is said.
+      `<call_ended>`. The reason and any saved owner memory facts reach ElevenLabs in the briefing
+      before anything is said. Vapi does not receive owner memory.
     - **Who may ring.** Only the owner's say-so: `ringOwnerRefusal` passes an owner chat turn
       (`isOwnerChat`) and a reminder turn whose signed QStash payload carries `ring: true`
       (`isRingingReminderTurn`: authenticator `reminders`, a user principal, attribute
@@ -1523,9 +1525,9 @@ plans, OAuth consent screens, logging in to accounts) are listed so a brief can 
      most risk of the three, so it comes last.
 4. **Cross-session memory.** Built: the `owner` memory slot (§4) with the built-in file provider,
    scoped to the owner's identity across every trigger that acts as them, shared read-only with
-   `coach` and `deep`. Remaining: give the voice front end (item 2) the same facts at call start, and
-   move to Supermemory or Upstash only if a short document stops being enough and semantic recall is
-   needed.
+   `coach` and `deep`. The ElevenLabs voice front end gets the same saved facts at call start.
+   Move to Supermemory or Upstash only if a short document stops being enough and semantic recall
+   is needed.
 5. **Extend `coach`.** Post-workout debriefs are built with riz-mcp and Notion. Done: pre-session
    reminders, about 15 minutes before the next workout, scheduled by root through `schedule_reminder` when the
    debrief carries a concrete next-session time (the plan has no clock times, so otherwise nothing is scheduled).
