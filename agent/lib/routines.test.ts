@@ -159,6 +159,19 @@ test("a retried run delivered after its next slot is judged by that slot, not sk
   assert.deepEqual(late.skipped, []);
 });
 
+test("an overdue routine claimed just before its next slot does not run again at that slot", async () => {
+  const routines = store();
+  await addRoutine(routines, { name: "a", instruction: "x", schedule: { every: "hours", interval: 6 } }, at(created));
+
+  const early = await claimDueRoutines(routines, at("2026-10-26T11:59:30Z"));
+  assert.equal(early.due.length, 1);
+  assert.deepEqual(early.skipped, []);
+
+  const onTime = await claimDueRoutines(routines, at("2026-10-26T12:00:00Z"));
+  assert.deepEqual(onTime.due.map((entry) => entry.at), []);
+  assert.deepEqual(early.arm, ["2026-10-26T18:00:00.000Z"]);
+});
+
 test("a paused routine is never due, and resuming schedules it from now", async () => {
   const routines = store();
   const routine = await addRoutine(routines, { name: "a", instruction: "x", schedule: daily }, at(created));

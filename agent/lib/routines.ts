@@ -242,18 +242,19 @@ export interface RoutineClaim {
 export function claimDueRoutines(store: DocumentStore<RoutinesDocument>, clock: RoutineClock): Promise<RoutineClaim> {
   return updateDocument(store, noRoutines, (current) => {
     const now = clock.now.getTime();
+    const dueBy = now + dueSlackMs;
     const due: DueRoutine[] = [];
     const skipped: DueRoutine[] = [];
     const routines: Routine[] = [];
     for (const routine of current.routines) {
       const at = routine.paused ? null : routine.nextRunAt;
-      if (at === null || Date.parse(at) > now + dueSlackMs) {
+      if (at === null || Date.parse(at) > dueBy) {
         routines.push(routine);
         continue;
       }
-      // From the later of now and the run, so a run claimed a few seconds early is not re-armed for itself.
-      const advancedTo = plannedRun(routine, { ...clock, now: new Date(Math.max(now, Date.parse(at))) });
-      const late = now - latestDueSlot(routine, at, now + dueSlackMs, clock.timeZone) > staleAfterMs;
+      const slot = latestDueSlot(routine, at, dueBy, clock.timeZone);
+      const advancedTo = plannedRun(routine, { ...clock, now: new Date(Math.max(now, slot)) });
+      const late = now - slot > staleAfterMs;
       (late ? skipped : due).push({ routine, at, advancedTo });
       if (advancedTo) routines.push({ ...routine, nextRunAt: advancedTo });
     }
