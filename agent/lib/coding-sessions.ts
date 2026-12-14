@@ -164,7 +164,7 @@ export async function watchCodingSession(
     url: env.codingSessionsWatchUrl,
     body: { ...tick, slot },
     delaySeconds: Math.max(1, Math.ceil((slot - now) / 1000)),
-    deduplicationId: deduplicationId("coding-watch", tick.sessionId, slot),
+    deduplicationId: deduplicationId(tick.repair ? "coding-repair-watch" : "coding-watch", tick.sessionId, slot),
   });
 }
 
@@ -205,6 +205,7 @@ export function nextWatchTick(
   }
 
   const { session, messages, notified, pending } = check;
+  if (tick.repair && notified && !pending) return null;
   const stopped = stoppedStates.has(codingSessionState(session));
   if (stopped && !pending && !awaitingAgent(messages, now)) return null;
   if (now - session.updatedAt.getTime() > maxIdleMs) return null;

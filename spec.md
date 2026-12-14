@@ -356,7 +356,8 @@ stub the route).
   for 24 hours and limits all automatic repairs to one per hour. Only fixed diagnostic fields
   reach the configured coding agent, scoped to a PR in `nafisazizir/adam`, never a merge or
   deploy. No approval or kickoff; the existing watch notifies the owner only when a finished
-  repair has a PR. Background update turns do not trigger repairs.
+  repair has a PR, then stops. Follow-up watches use a separate dedupe namespace so the owner's
+  next request can receive normal updates. Background update turns do not trigger repairs.
 - **Coding session updates** (`agent/channels/coding-sessions.ts`): neither Devin nor Cursor sends
   outbound webhooks yet, so Adam polls. Starting or messaging a session publishes a QStash watch tick to
   `/eve/v1/coding-sessions/watch`; each tick reads the session and its messages and publishes the
