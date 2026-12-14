@@ -82,7 +82,7 @@ function block(heading: string, entries: readonly string[], more: string | null)
 export function renderGoogleBriefing(briefing: GoogleBriefing): string | null {
   const events = briefing.events.filter((event) => event.myResponse !== "declined");
   const parts: string[] = [];
-  if (events.length) {
+  if (events.length || briefing.moreEvents) {
     parts.push(
       block(
         "The rest of today's calendar, across their Google accounts:",
