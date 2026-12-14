@@ -156,6 +156,22 @@ test("Photon registers terminal turn and final delivery failures without changin
   assert.match(delivery.provider[0].prompt, /"source":"delivery"/u);
 });
 
+test("Photon reads the ReferenceError name from Eve turn failure details", async () => {
+  const { hooks, background, provider } = fixture();
+  await hooks["turn.failed"]({
+    code: "MODEL_CALL_FAILED",
+    message: "missingFormatter is not defined",
+    details: { name: "ReferenceError", detail: privateMarker },
+    terminal: true,
+    sequence: 1,
+    turnId: "turn",
+  }, unusedChannel, context());
+  await Promise.all(background);
+  assert.equal(provider.length, 1);
+  assert.match(provider[0].prompt, /"source":"turn","fault":"reference_error"/u);
+  assert.doesNotMatch(provider[0].prompt, /missingFormatter|PRIVATE_DATA/u);
+});
+
 test("the repair watch only relays finished PRs through the existing coding update", () => {
   assert.equal(codingUpdateFor({ ...session, statusDetail: "waiting_for_user" }, [], initial.getTime(), true), null);
   assert.equal(codingUpdateFor({ ...session, pullRequests: [] }, [], initial.getTime(), true), null);

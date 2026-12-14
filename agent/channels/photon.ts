@@ -92,7 +92,12 @@ export function photonRepairHooks(
     },
     async "turn.failed"(event, channel, ctx) {
       if (ctx.session.auth.current?.authenticator === photonAuthenticator) {
-        const fault = localRepairFault(event);
+        const name = event.details?.name;
+        const fault = localRepairFault({
+          code: event.code,
+          message: event.message,
+          name: typeof name === "string" ? name : undefined,
+        });
         if (fault) report({ source: "turn", fault });
       }
       if (!event.terminal && channel.thread) {
