@@ -12,7 +12,7 @@ import {
   getCodingSession,
   listKnownCodingSessions,
 } from "#lib/coding-agents.js";
-import { codingSessionState, codingUpdateFor, codingUpdateMessage, watchTickSchema } from "#lib/coding-sessions.js";
+import { codingSessionState, codingUpdateFor, codingUpdateMessage, nextWatchTick, watchCodingSession, watchTickSchema } from "#lib/coding-sessions.js";
 import { cursorAgentId, createCursorCodingAgent } from "#lib/cursor.js";
 import { DevinApiError, createDevinCodingAgent } from "#lib/devin.js";
 import { env } from "#lib/env.js";
@@ -28,6 +28,7 @@ interface Hit {
   readonly body: unknown;
   readonly authorization: string | null;
   readonly contentType: string | null;
+  readonly deduplicationId: string | null;
 }
 
 function recordedFetch(routes: (hit: Hit) => { status?: number; json: unknown }) {
@@ -43,6 +44,7 @@ function recordedFetch(routes: (hit: Hit) => { status?: number; json: unknown })
       body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       authorization: new Headers(init?.headers).get("authorization"),
       contentType: new Headers(init?.headers).get("content-type"),
+      deduplicationId: new Headers(init?.headers).get("upstash-deduplication-id"),
     };
     hits.push(hit);
     const result = routes(hit);
@@ -734,6 +736,30 @@ test("a watch tick from before providers existed still parses", () => {
     watchTickSchema.safeParse({ sessionId: "x", provider: "other", notified: null, failures: 0, slot: 0 }).success,
     false,
   );
+});
+
+test("a repair watch does not swallow a same-slot follow-up watch", async () => {
+  const seen = recordedFetch(() => ({ json: { messageId: "queued" } }));
+  globalThis.fetch = seen.fetchImpl;
+  const now = Date.parse("2026-04-13T18:45:00Z");
+  const tick = { sessionId: "devin-1", notified: null, failures: 0, slot: 0 };
+  const repair = { ...tick, repair: true as const };
+  const finished = session({ pullRequests: [{ url: "https://github.com/nafisazizir/adam/pull/1", state: "open" }] });
+
+  await watchCodingSession(repair, finished, now);
+  await watchCodingSession(tick, finished, now);
+  const [first, second] = seen.hits;
+  assert.ok(first?.deduplicationId);
+  assert.ok(second?.deduplicationId);
+  assert.equal((first.body as typeof tick).slot, (second.body as typeof tick).slot);
+  assert.notEqual(first.deduplicationId, second.deduplicationId);
+
+  const failed = session({ status: "error" });
+  assert.equal(codingUpdateFor(failed, [], now, true), null);
+  assert.equal(codingUpdateFor(failed, [], now)?.update.state, "failed");
+  assert.equal(nextWatchTick(repair, {
+    session: finished, messages: [], notified: "sent", pending: false,
+  }, now), null);
 });
 
 type GetCodingSessionResult = {
