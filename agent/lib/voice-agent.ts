@@ -1,4 +1,5 @@
 import { callBriefing } from "#lib/calls.js";
+import { elevenLabsHandoffAgent } from "#lib/elevenlabs-handoff.js";
 import { sameHandle } from "#lib/owner.js";
 import { callVariables } from "#lib/voice.js";
 
@@ -19,6 +20,7 @@ export interface VoiceAgentSettings {
   readonly startUrl: string;
   readonly askUrl: string;
   readonly endedUrl: string;
+  readonly handoffProgressUrl?: string;
   readonly voiceId?: string;
   readonly phoneNumber?: string;
 }
@@ -32,6 +34,7 @@ export interface PostCallWebhook {
 // ElevenLabs ids Adam created, so a rename in the dashboard never makes a second agent.
 export interface VoiceAgentState {
   readonly agentId?: string;
+  readonly handoffAgentId?: string;
   readonly toolId?: string;
   readonly secretId?: string;
   readonly postCallWebhook?: PostCallWebhook;
@@ -195,7 +198,7 @@ async function syncPostCallWebhook(request: Request, url: string, current: PostC
   return { webhook: { id: created.webhook_id, url, secret: created.webhook_secret }, created: true };
 }
 
-async function syncAgent(request: Request, body: ReturnType<typeof voiceAgentConfig>, agentId: string | undefined) {
+async function syncAgent(request: Request, body: object, agentId: string | undefined) {
   if (agentId && (await request("PATCH", `/v1/convai/agents/${agentId}`, body))) return { id: agentId, created: false };
   const created = await request<{ agent_id: string }>("POST", "/v1/convai/agents/create", body);
   return { id: created!.agent_id, created: true };
@@ -274,5 +277,14 @@ export async function syncVoiceAgent(
   }
 
   const phone = await syncPhoneNumber(request, settings, agent.id);
+  if (settings.handoffProgressUrl && settings.phoneNumber) {
+    const handoff = await syncAgent(request, elevenLabsHandoffAgent({
+      progressUrl: settings.handoffProgressUrl,
+      secretId: secret.id,
+      webhookId: webhook.webhook.id,
+      voiceId: settings.voiceId,
+    }), state.handoffAgentId);
+    await save({ ...state, handoffAgentId: handoff.id }, "outbound handoff agent", handoff.created);
+  }
   return { agentId: agent.id, created, phone, ...(removedWebhook && { removedWebhook }) };
 }

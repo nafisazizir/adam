@@ -3,6 +3,7 @@ import { defineChannel, POST } from "eve/channels";
 import { callBriefing, declinedCallBriefing, withOwnerMemory } from "#lib/calls.js";
 import { describeCaller, noteCallStarted, relayCallEnded, relayCallRequest } from "#lib/call-relay.js";
 import { callsAskPath, callsEndedPath, callsStartPath, env } from "#lib/env.js";
+import { deliverHandoffEvent, isElevenLabsHandoffEvent, parseElevenLabsHandoffEnd } from "#lib/handoff-events.js";
 import { admittedCallOwner, knownOwner } from "#lib/known-owner.js";
 import { readOwnerMemoryFacts } from "#lib/owner-memory.js";
 import { parseJson } from "#lib/qstash.js";
@@ -16,16 +17,16 @@ import {
   parseCallRequest,
   parseCallStart,
 } from "#lib/voice.js";
-import { postCallWebhookSecret } from "#lib/voice-agent-store.js";
+import { blobVoiceAgentStore } from "#lib/voice-agent-store.js";
 
 const notConfigured = () => Response.json({ ok: false, error: "calls_not_configured" }, { status: 503 });
 const unauthorized = () => Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
 const invalidPayload = () => Response.json({ ok: false, error: "invalid_payload" }, { status: 400 });
 
 // The production build's voice agent sync creates the post-call webhook and keeps its secret.
-async function postCallSecretOrNull(): Promise<string | null> {
+async function voiceAgentStateOrNull() {
   try {
-    return await postCallWebhookSecret();
+    return await blobVoiceAgentStore.read();
   } catch (error) {
     console.warn("[calls] could not read the post-call webhook secret", error);
     return null;
@@ -70,13 +71,18 @@ export default defineChannel({
     }),
 
     POST(callsEndedPath, async (request, args) => {
-      const secret = await postCallSecretOrNull();
+      const state = await voiceAgentStateOrNull();
+      const secret = state?.postCallWebhook?.secret;
       if (!secret) return notConfigured();
 
       const body = await request.text();
       if (!hasValidCallEndedSignature(request, body, secret)) return unauthorized();
 
-      const parsed = parseCallEnded(parseJson(body));
+      const event = parseJson(body);
+      if (state.handoffAgentId && isElevenLabsHandoffEvent(event, state.handoffAgentId)) {
+        return deliverHandoffEvent(parseElevenLabsHandoffEnd(event), args);
+      }
+      const parsed = parseCallEnded(event);
       if (!parsed.ok) {
         return parsed.reason === "ignored" ? Response.json({ ok: true, ignored: "event_type" }) : invalidPayload();
       }

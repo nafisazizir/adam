@@ -884,6 +884,26 @@ stub the route).
     `/eve/v1/vapi/tools` and the end-of-call report at `/eve/v1/vapi/events`, both carrying the
     `x-calls-secret` header. Outbound only for now; an inbound Vapi number would answer an
     `assistant-request` on the events route.
+  - **Calls on the owner's behalf.** `place_call` accepts an E.164 third-party number, purpose,
+    and optionally only the details authorized to be shared. It requires the owner's direct
+    iMessage chat, resolves the transfer destination from the existing owner phone resolver, and
+    uses a separate Blob budget (one call per 30 seconds, ten per rolling day). An uncertain
+    provider response keeps its slot and is not retried automatically. The selected
+    `VOICE_PROVIDER` supplies a purpose-scoped assistant: ElevenLabs syncs a second agent without
+    assigning it to the inbound line; Vapi builds the assistant inline. Neither gets `ask_adam`
+    or access to the owner's accounts, memories, or chat. They listen first, use keypad tones
+    for menus, stay silent on hold (up to 15 minutes), end at voicemail without a message, and
+    introduce themselves before attempting to transfer a live human to the fixed owner number.
+    Voicemail is detected in the voice assistant instead of carrier answering-machine detection,
+    which could hang up on a valid IVR. The outbound line's caller ID is unchanged.
+  - **Outbound call updates.** The tool reply announces dialing after the provider accepts.
+    ElevenLabs reports the handoff attempt on the authenticated outbound progress route and
+    subsequent transcript/failure on the existing signed post-call route, scoped by the separate
+    agent's ID. Vapi sends forwarding and terminal events to a separate authenticated route.
+    Updates are deduplicated by provider, call and phase, and queue to the owner's home iMessage
+    as `<outbound_call_update>`. An available short summary is untrusted data, not an instruction.
+    The update reports transfer attempts, not confirmation that the owner answered; it does not
+    stream transcripts or audio. The existing owner-on-call admission is unchanged.
 - **Shared primitives**: `publishCallback`, `cancelCallback`, `maxDelaySeconds`, `verifyCallbackSignature`, `hasValidCallbackSignature` and `parseJson` in `lib/qstash.ts`;
   `createTimers` in `lib/timer.ts` and the wired `timers` in `lib/timers.ts` (fire a payload at any instant, cancel by id);
   `nextOccurrence` and `describeRecurrence` in `lib/recurrence.ts`; `updateDocument` (conditional-write retry over a

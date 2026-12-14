@@ -8,6 +8,7 @@ const pathname = "voice-agent.json";
 
 const stateSchema = z.object({
   agentId: z.string().min(1).optional(),
+  handoffAgentId: z.string().min(1).optional(),
   toolId: z.string().min(1).optional(),
   secretId: z.string().min(1).optional(),
   postCallWebhook: z
@@ -38,7 +39,3 @@ export const blobVoiceAgentStore: VoiceAgentStateStore = {
     });
   },
 };
-
-export async function postCallWebhookSecret(): Promise<string | null> {
-  return (await blobVoiceAgentStore.read()).postCallWebhook?.secret ?? null;
-}
