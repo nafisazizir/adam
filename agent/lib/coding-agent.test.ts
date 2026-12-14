@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import { CodingAgentError, type CodingSession, type CreateCodingSession } from "#lib/coding-agent.js";
 import {
@@ -16,6 +17,7 @@ import { cursorAgentId, createCursorCodingAgent } from "#lib/cursor.js";
 import { DevinApiError, createDevinCodingAgent } from "#lib/devin.js";
 import { env } from "#lib/env.js";
 import { finishedUpdate } from "#evals/coding/updates.js";
+import getCodingSessionTool from "#tools/get_coding_session.js";
 
 interface Hit {
   readonly method: string;
@@ -414,6 +416,62 @@ test("cursor status, pull request and branch come from the latest run", async ()
   }
 });
 
+test("cursor bounds latest-run lookups to the filtered page and remaining session limit", async () => {
+  const first = cursorAgent({ id: "bc-first" });
+  const rows = Array.from({ length: 6 }, (_, index) =>
+    cursorAgent({ id: `bc-${index}`, latestRunId: `run-${index}` }),
+  );
+  const noRun = cursorAgent({
+    id: "bc-new",
+    latestRunId: null,
+    updatedAt: "2026-04-13T19:00:00.000Z",
+  });
+  const seen = recordedFetch((hit) => {
+    if (hit.path !== "/v1/agents") return { json: cursorRun() };
+    if (!hit.search.has("cursor")) return { json: { items: [first], nextCursor: "next" } };
+    assert.equal(hit.search.get("cursor"), "next");
+    return {
+      json: {
+        items: [
+          cursorAgent({ id: "bc-other", name: "someone else's agent" }),
+          ...rows,
+          noRun,
+          cursorAgent({ id: "bc-overflow" }),
+        ],
+        nextCursor: "unused",
+      },
+    };
+  });
+  let inFlight = 0;
+  let peak = 0;
+  const completed: string[] = [];
+  const agent = createCursorCodingAgent({
+    apiKey: "cursor_test",
+    fetch: async (input, init) => {
+      const response = await seen.fetchImpl(input, init);
+      const path = new URL(input instanceof Request ? input.url : input).pathname;
+      if (path === "/v1/agents") return response;
+      peak = Math.max(peak, ++inFlight);
+      await (path.endsWith("/run-0") ? setImmediate() : Promise.resolve());
+      completed.push(path);
+      inFlight -= 1;
+      return response;
+    },
+  });
+
+  const sessions = await agent.listSessions(8);
+  assert.equal(peak, 4);
+  assert.equal(completed[1], "/v1/agents/bc-1/runs/run-1");
+  assert.deepEqual(sessions.map((session) => session.id), [noRun.id, first.id, ...rows.map((row) => row.id)]);
+  assert.deepEqual(seen.hits.map((hit) => hit.path), [
+    "/v1/agents",
+    `/v1/agents/${first.id}/runs/${first.latestRunId}`,
+    "/v1/agents",
+    ...rows.map((row, index) => `/v1/agents/${row.id}/runs/run-${index}`),
+  ]);
+  assert.ok(seen.hits.filter((hit) => hit.path === "/v1/agents").every((hit) => hit.search.get("limit") === "100"));
+});
+
 test("cursor lists only its own agents, follows up, steers a busy one, and stops", async () => {
   const adam = cursorAgent();
   const { seen, agent } = cursorClient((hit) => {
@@ -702,4 +760,72 @@ test("a repair watch does not swallow a same-slot follow-up watch", async () => 
   assert.equal(nextWatchTick(repair, {
     session: finished, messages: [], notified: "sent", pending: false,
   }, now), null);
+});
+
+type GetCodingSessionResult = {
+  id: string;
+  state: string;
+  url: string;
+  pullRequests: readonly { url: string; state: string | null }[];
+  recentMessages: readonly { from: string; text: string; at: string }[] | null;
+  messagesUnavailable?: boolean;
+  messagesUnavailableReason?: string;
+};
+
+async function runGetCodingSession(input: { sessionId: string; provider?: "devin" | "cursor" }) {
+  const tool = getCodingSessionTool as unknown as {
+    execute: (input: { sessionId: string; provider?: "devin" | "cursor" }, ctx: never) => Promise<GetCodingSessionResult>;
+  };
+  return tool.execute(input, {} as never);
+}
+
+test("get_coding_session keeps status and pull requests when transcript fetch fails", async () => {
+  const seen = recordedFetch((hit) => {
+    if (hit.path.endsWith("/messages")) return { status: 503, json: { error: "transcript down" } };
+    return { json: devinSession() };
+  });
+  globalThis.fetch = seen.fetchImpl;
+
+  const result = await runGetCodingSession({ sessionId: "devin-1" });
+  assert.equal(result.id, "devin-1");
+  assert.equal(result.state, "finished");
+  assert.equal(result.url, "https://app.devin.ai/sessions/devin-1");
+  assert.deepEqual(result.pullRequests, [{ url: "https://github.com/acme/app/pull/4", state: "open" }]);
+  assert.equal(result.recentMessages, null);
+  assert.equal(result.messagesUnavailable, true);
+  assert.match(result.messagesUnavailableReason ?? "", /503/);
+});
+
+test("get_coding_session returns recent messages when both succeed and rejects when status fails", async () => {
+  const ok = recordedFetch((hit) => {
+    if (hit.path.endsWith("/messages")) {
+      return {
+        json: page([
+          { event_id: "e1", source: "devin", message: "Opened the PR.", created_at: 1_700_000_050 },
+          { event_id: "e2", source: "user", message: "Thanks!", created_at: 1_700_000_060 },
+        ]),
+      };
+    }
+    return { json: devinSession() };
+  });
+  globalThis.fetch = ok.fetchImpl;
+
+  const result = await runGetCodingSession({ sessionId: "devin-1" });
+  assert.equal(result.state, "finished");
+  assert.equal(result.messagesUnavailable, undefined);
+  assert.deepEqual(
+    result.recentMessages?.map((message) => [message.from, message.text]),
+    [
+      ["coding agent", "Opened the PR."],
+      ["you or the user", "Thanks!"],
+    ],
+  );
+
+  const missing = recordedFetch((hit) => {
+    if (hit.path.endsWith("/messages")) return { json: page([]) };
+    return { status: 404, json: { error: "missing" } };
+  });
+  globalThis.fetch = missing.fetchImpl;
+
+  await assert.rejects(runGetCodingSession({ sessionId: "devin-missing" }), /404/);
 });

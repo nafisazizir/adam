@@ -224,6 +224,16 @@ test("a connected account with a quiet day says nothing", async () => {
   assert.deepEqual(quiet.calls.reads, []);
 });
 
+test("reports more events when all 25 returned events were declined", async () => {
+  const declined = Array.from({ length: 25 }, (_, i) => event(`declined-${i}`, { myResponse: "declined" }));
+  const { deps } = fakeDeps({ events: across(declined, [], true) });
+
+  assert.equal(
+    await googleBriefingSection(deps).render(context),
+    "The rest of today's calendar, across their Google accounts:\n(There are more events today than listed here.)",
+  );
+});
+
 test("reads the rest of today and the last day of mail, checking state only for accounts with mail", async (t) => {
   t.mock.method(console, "warn", () => {});
   const { deps, calls } = fakeDeps({

@@ -218,12 +218,15 @@ export default withInboundMediaNormalization(photonIMessageChannel({
       }
     }
 
+    const context = [currentTimeContext(), "This turn is a reply to the owner's iMessage."];
+    if (!isDirect) context.push(groupChatContext);
+
     return {
       auth: ownerAuth(owner, {
         attributes: { thread_id: message.threadId, direct: isDirect ? "true" : "false" },
         authenticator: photonAuthenticator,
       }),
-      context: isDirect ? [currentTimeContext()] : [currentTimeContext(), groupChatContext],
+      context,
     };
   },
 }));

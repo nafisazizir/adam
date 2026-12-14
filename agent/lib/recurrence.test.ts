@@ -57,10 +57,17 @@ test("every three months stays on the anchor's month cycle", () => {
   assert.equal(next(rule, "2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z"), "2026-12-31T23:00:00.000Z");
 });
 
-test("a time inside a daylight-saving gap runs once the clock jumps past it", () => {
-  const rule: Recurrence = { every: "days", interval: 1, time: "02:30" };
+test("a time inside a daylight-saving gap runs at the first valid minute after it", () => {
   // Sydney skips 02:00-03:00 on Sun 4 Oct 2026; 03:00 AEDT is 16:00Z
-  assert.equal(next(rule, "2026-10-01T00:00:00Z", "2026-10-03T00:00:00Z", sydney), "2026-10-03T16:00:00.000Z");
+  for (const time of ["02:00", "02:10", "02:30", "02:59"]) {
+    const rule: Recurrence = { every: "days", interval: 1, time };
+    assert.equal(next(rule, "2026-10-01T00:00:00Z", "2026-10-03T00:00:00Z", sydney), "2026-10-03T16:00:00.000Z");
+  }
+  // Lord Howe skips 02:00-02:30 on Sun 4 Oct 2026; 02:30 LHDT (UTC+11) is 15:30Z
+  assert.equal(
+    next({ every: "days", interval: 1, time: "02:10" }, "2026-10-01T00:00:00Z", "2026-10-03T00:00:00Z", "Australia/Lord_Howe"),
+    "2026-10-03T15:30:00.000Z",
+  );
 });
 
 test("a rule never runs before its anchor", () => {

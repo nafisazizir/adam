@@ -233,6 +233,11 @@ stub the route).
   everyone else's; its context says others can read the replies, and a sign-in link is never posted
   there, Adam asks the owner to text directly instead. The photon auth carries `thread_id` and
   `direct` (`"true"`/`"false"`, from `ctx.thread.isDM` on the inbound message).
+- **Reaction replies** (`agent/tools/tapback.ts`): Adam can acknowledge the owner's current iMessage
+  with a standard tapback or a single emoji. Eve's Photon tool targets the latest inbound message
+  in the conversation without taking a message ID from the model. Success ends the turn without
+  a text bubble. Only owner-chat turns can use it, even when a background turn runs in the same
+  conversation.
 - **Owner-chat gates** (`isOwnerChat`, `isOwnerDirectChat` in `agent/lib/delivery.ts`): because only
   the owner reaches a photon turn, an auth that `deliveryChannelForAuth` resolves means "the owner is
   chatting"; background turns (debriefs, coding updates, the briefing, reminders) keep their own
@@ -504,9 +509,9 @@ stub the route).
       cannot add a header) and posts it to `drafts`. A reply (`replyTo`, an email id) reads the
       original's `Message-ID`, `References`, `Subject` and `Reply-To`/`From`, keeps its thread and
       subject and defaults `to` to its sender. It returns a link to that account's drafts.
-    - `create_event` and `update_event` are workflow tools like `disconnect_google_account`: the
-      owner chatting only, then a `ctx.ask` confirmation naming the time and anyone invited or
-      notified. Creates go on the account's primary calendar, with an optional Meet link. Updates
+    - `create_event` and `update_event` are owner-chat tools like `draft_email` (`ownerChatRefusal`,
+      no `ctx.ask`: when the owner asks or gives the OK in chat, Adam applies the change directly).
+      Creates go on the account's primary calendar, with an optional Meet link. Updates
       take the `calendarId` and id from `list_events` (events now carry `calendarId`), patch what
       changed, and merge added and removed attendees into the current list, keeping responses.
       `sendUpdates` is `all` when the event has attendees, so Google emails them; otherwise `none`.
@@ -894,14 +899,14 @@ stub the route).
   and `ringOwnerRefusal` in `lib/ring-owner.ts`; `knownOwner` (the owner the call routes and
   `call_owner` admit) in `lib/known-owner.ts`; `briefingMessage` and `briefingSections` in `lib/briefing.ts`; `googleBriefingSection` in `lib/google-briefing.ts`; `sharedCache`, `sealedCache` and `secretCache` (Vercel Runtime Cache, best effort; sealed and HMAC-named for anything another project must not read) in `lib/shared-cache.ts`; `watchGoogleAccounts` and `stopWatchingGoogleAccount` in `lib/google-watch.ts` (over `watchMailboxes` in `lib/mail-watch.ts` and `watchCalendars` in `lib/calendar-watch.ts`); `coalescedRun` and `takeDailyRun` in `lib/coalesce.ts`; `notionConnection` in `lib/notion.ts`; and workout auth,
   message builders, sport skips, and the shared workout reference schema in `lib/workouts.ts`.
-- **Tools** (`agent/tools/`): `schedule_reminder`, `cancel_reminder`, `list_reminders`, `create_routine`,
+- **Tools** (`agent/tools/`): `tapback`, `schedule_reminder`, `cancel_reminder`, `list_reminders`, `create_routine`,
   `list_routines`, `update_routine`, `delete_routine`, `note_routine_run`, `generate_speech`,
   `transcribe_audio`, `watch_video`, `start_coding_session`, `list_coding_sessions`, `get_coding_session`,
   `message_coding_session`, `stop_coding_session`, `list_coding_repos`, `merge_pull_request`
   (confirmed in chat, merged by the coding agent that opened it), `connect_google_account`, `disconnect_google_account` (confirmed
   in chat), `list_google_accounts`,
-  `search_email`, `read_email`, `list_events`, `draft_email`, `create_event` and `update_event`
-  (confirmed in chat), `reply_to_call` (speak on the live call), `read_call_transcript` and
+  `search_email`, `read_email`, `list_events`, `draft_email`, `create_event` and `update_event`,
+  `reply_to_call` (speak on the live call), `read_call_transcript` and
   `list_calls` (past calls), `call_owner` (ring the owner, on their say-so), `agent`
   (disables the built-in root-copy tool), plus the
   memory slot's `owner__save_memory` and `owner__remove_memory` and connection-provided tools.
@@ -1163,8 +1168,8 @@ adam/
 │   │   ├── read_email.ts      # one message, text body, attachments listed
 │   │   ├── list_events.ts     # time range across accounts and calendars
 │   │   ├── draft_email.ts     # save a draft or in-thread reply; never sends
-│   │   ├── create_event.ts    # confirmed in chat; primary calendar, invites, Meet
-│   │   ├── update_event.ts    # confirmed in chat; patch, merge attendees
+│   │   ├── create_event.ts    # owner chat only; primary calendar, invites, Meet
+│   │   ├── update_event.ts    # owner chat only; patch, merge attendees
 │   │   └── agent.ts           # disables the built-in root-copy agent tool
 │   └── schedules/
 │       ├── briefing.ts        # 7am local: <briefing> into the home thread, silent unless something matters
