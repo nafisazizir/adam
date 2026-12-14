@@ -70,7 +70,8 @@ export function runsPerDay(rule: Recurrence): number {
 export type Recurrence = z.infer<typeof recurrenceSchema>;
 type CalendarRecurrence = Exclude<Recurrence, { every: "hours" }>;
 
-const hourMs = 60 * 60 * 1000;
+const minuteMs = 60 * 1000;
+const hourMs = 60 * minuteMs;
 const dayMs = 24 * hourMs;
 const longestSearchDays = 800;
 
@@ -123,7 +124,7 @@ function runsOn(rule: CalendarRecurrence, date: string, anchorDate: string): boo
 // A clock time skipped by a daylight-saving jump runs at the first minute that exists after it.
 function atLocalTime(date: string, time: string, timeZone: string): Date {
   const wall = Date.parse(`${date}T${time}:00Z`);
-  for (let shift = 0; shift <= 3 * hourMs; shift += 15 * 60 * 1000) {
+  for (let shift = 0; shift <= 3 * hourMs; shift += minuteMs) {
     try {
       return localDateTimeToInstant(new Date(wall + shift).toISOString().slice(0, 16), timeZone);
     } catch {
