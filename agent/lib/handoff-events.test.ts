@@ -126,3 +126,28 @@ test("Vapi claims one real recap even after a terminal status, and drops a late 
     assert.equal(await claimHandoffEvent(store, early), null);
   }
 });
+
+test("SIP failures and Vapi envelope-only customers preserve the destination number", () => {
+  const number = "+12025550121";
+  const sip = parseElevenLabsHandoffEnd({
+    type: "call_initiation_failure",
+    data: {
+      ...progress,
+      failure_reason: "busy",
+      metadata: { type: "sip", body: { from_number: "+12025550123", to_number: number, sip_status_code: 486 } },
+    },
+  });
+  const vapi = parseVapiHandoffEvent({
+    message: {
+      type: "status-update",
+      status: "forwarding",
+      call: { id: "call-1", type: "outboundPhoneCall" },
+      customer: { number },
+    },
+  });
+  for (const event of [sip, vapi]) {
+    assert.ok(event);
+    assert.equal(event.number, number);
+    assert.ok(handoffUpdateMessage(event).includes(`number="${number}"`));
+  }
+});

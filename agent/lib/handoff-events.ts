@@ -48,7 +48,7 @@ const elevenEvent = z.object({
     conversation_id: id,
     metadata: z.object({
       phone_call: z.object({ external_number: nullableString }).nullish(),
-      body: z.object({ To: nullableString }).nullish(),
+      body: z.object({ To: nullableString, to_number: nullableString }).nullish(),
     }).nullish(),
     analysis: z.object({ transcript_summary: nullableString }).nullish(),
     transcript: z.array(z.object({
@@ -68,12 +68,14 @@ export function parseElevenLabsHandoffEnd(body: unknown): HandoffEvent | null {
     provider: "elevenlabs",
     id: data.conversation_id,
     stage: failed ? "failed" : voicemail ? "voicemail" : "ended",
-    number: data.metadata?.phone_call?.external_number ?? data.metadata?.body?.To,
+    number: data.metadata?.phone_call?.external_number ?? data.metadata?.body?.To ?? data.metadata?.body?.to_number,
     summary: failed
       ? data.failure_reason === "busy" ? "The line was busy." : data.failure_reason === "no-answer" ? "No one answered." : null
       : data.analysis?.transcript_summary,
   };
 }
+
+const vapiCustomer = z.object({ number: nullableString }).nullish();
 
 const vapiEvent = z.object({
   message: z.object({
@@ -81,9 +83,10 @@ const vapiEvent = z.object({
     call: z.object({
       id,
       type: z.literal("outboundPhoneCall"),
-      customer: z.object({ number: nullableString }).nullish(),
+      customer: vapiCustomer,
       endedReason: nullableString,
     }),
+    customer: vapiCustomer,
     status: nullableString,
     endedReason: nullableString,
     analysis: z.object({ summary: nullableString }).nullish(),
@@ -100,8 +103,8 @@ const vapiFailureSummaries = new Map([
 export function parseVapiHandoffEvent(body: unknown): HandoffEvent | null {
   const parsed = vapiEvent.safeParse(body);
   if (!parsed.success) return null;
-  const { call, type, status, endedReason, analysis } = parsed.data.message;
-  const base = { provider: "vapi", id: call.id, number: call.customer?.number } as const;
+  const { call, type, status, endedReason, analysis, customer } = parsed.data.message;
+  const base = { provider: "vapi", id: call.id, number: call.customer?.number ?? customer?.number } as const;
   if (type === "status-update" && status === "forwarding") return { ...base, stage: "transferring" };
 
   const reason = endedReason ?? call.endedReason ?? "";
