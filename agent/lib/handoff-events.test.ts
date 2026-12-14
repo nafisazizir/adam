@@ -78,3 +78,17 @@ test("only trusted milestone metadata surrounds the untrusted provider summary",
     "</outbound_call_update>",
   ].join("\n"));
 });
+
+test("Vapi reports a busy or unanswered transfer as a failed handoff", () => {
+  const call = { id: "call-1", type: "outboundPhoneCall" };
+  for (const [endedReason, summary] of [
+    ["call.forwarding.operator-busy", "Your line was busy during the transfer."],
+    ["call.forwarding.no-answer", "You didn't answer the transfer."],
+  ]) {
+    const status = parseVapiHandoffEvent({ message: { type: "status-update", status: "ended", call, endedReason } });
+    const report = parseVapiHandoffEvent({ message: { type: "end-of-call-report", call, endedReason } });
+    assert.equal(report?.stage, "failed", endedReason);
+    assert.equal(report?.summary, summary, endedReason);
+    assert.deepEqual(status, report);
+  }
+});

@@ -89,6 +89,13 @@ const vapiEvent = z.object({
   }),
 });
 
+const vapiFailureSummaries = new Map([
+  ["customer-busy", "The line was busy."],
+  ["customer-did-not-answer", "No one answered."],
+  ["call.forwarding.operator-busy", "Your line was busy during the transfer."],
+  ["call.forwarding.no-answer", "You didn't answer the transfer."],
+]);
+
 export function parseVapiHandoffEvent(body: unknown): HandoffEvent | null {
   const parsed = vapiEvent.safeParse(body);
   if (!parsed.success) return null;
@@ -98,14 +105,13 @@ export function parseVapiHandoffEvent(body: unknown): HandoffEvent | null {
 
   const reason = endedReason ?? call.endedReason ?? "";
   const voicemail = reason === "voicemail";
-  const failed = ["customer-did-not-answer", "customer-busy"].includes(reason) ||
-    /error|failed|never-connected/u.test(reason);
+  const failureSummary = vapiFailureSummaries.get(reason);
+  const failed = failureSummary !== undefined || /error|failed|never-connected/u.test(reason);
   if (type !== "end-of-call-report" && !(status === "ended" && (voicemail || failed))) return null;
   return {
     ...base,
     stage: voicemail ? "voicemail" : failed ? "failed" : "ended",
-    summary: analysis?.summary ?? (reason === "customer-busy" ? "The line was busy."
-      : reason === "customer-did-not-answer" ? "No one answered." : null),
+    summary: analysis?.summary ?? failureSummary ?? null,
   };
 }
 
