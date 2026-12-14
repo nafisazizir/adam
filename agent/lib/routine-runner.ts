@@ -15,14 +15,24 @@ import { sharedCache, type SharedCache } from "#lib/shared-cache.js";
 import { currentTimeContext, formatUserDateTime, userLocalDate, userTimeZone } from "#lib/time.js";
 
 const dailyRunCap = maxRunsPerDay;
+const dailyRunsKey = "routine-runs";
 const slotTtlSeconds = 2 * 24 * 60 * 60;
+const routineRunSlotKey = (id: string, runKey: string) => `routine-slot:${id}:${runKey}`;
+
+export async function remainingRoutineRuns(cache: SharedCache, day: string): Promise<number> {
+  const used = Number(await cache.get(`${dailyRunsKey}:${day}`)) || 0;
+  return Math.max(0, dailyRunCap - used);
+}
+
+export async function hasRoutineRunSlot(cache: SharedCache, id: string, runKey: string): Promise<boolean> {
+  return Boolean(await cache.get(routineRunSlotKey(id, runKey)));
+}
 
 // A retried delivery of the same run reuses its slot, so failures cannot spend the day's cap.
 export async function takeRoutineRunSlot(cache: SharedCache, id: string, runKey: string, day: string): Promise<boolean> {
-  const slot = `routine-slot:${id}:${runKey}`;
-  if (await cache.get(slot)) return true;
-  if (!(await takeDailyRun(cache, { key: "routine-runs", day, cap: dailyRunCap, label: "routines" }))) return false;
-  await cache.set(slot, true, slotTtlSeconds);
+  if (await hasRoutineRunSlot(cache, id, runKey)) return true;
+  if (!(await takeDailyRun(cache, { key: dailyRunsKey, day, cap: dailyRunCap, label: "routines" }))) return false;
+  await cache.set(routineRunSlotKey(id, runKey), true, slotTtlSeconds);
   return true;
 }
 

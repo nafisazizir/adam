@@ -8,7 +8,7 @@ import type { HomeOwner } from "#lib/home-target.js";
 import { describeEmailSummary } from "#lib/inbox-view.js";
 import type { DocumentStore } from "#lib/json-document.js";
 import { maxEmailsPerTrigger } from "#lib/new-mail.js";
-import { takeRoutineRunSlot } from "#lib/routine-runner.js";
+import { hasRoutineRunSlot, remainingRoutineRuns, takeRoutineRunSlot } from "#lib/routine-runner.js";
 import { blobRoutineStore } from "#lib/routine-store.js";
 import { matchesMailSender, type RoutineTrigger } from "#lib/routine-trigger.js";
 import {
@@ -41,6 +41,10 @@ function keyFor(parts: unknown[]): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
+function eventRunKey(source: readonly string[], eventIds: string[]): string {
+  return keyFor([source, eventIds.sort()]);
+}
+
 export function eventRoutineRunner(deps: EventRoutineDeps) {
   async function active(now: Date, kind: RoutineTrigger["event"]) {
     const day = localDateOf(now, deps.timeZone);
@@ -65,7 +69,7 @@ export function eventRoutineRunner(deps: EventRoutineDeps) {
     const keys: string[] = [];
     for (const { routine, events } of matches) {
       if (!events.length) continue;
-      const runKey = keyFor([source, events.map(eventKey).sort()]);
+      const runKey = eventRunKey(source, events.map(eventKey));
       if (!(await takeRoutineRunSlot(deps.cache, routine.id, runKey, day))) continue;
       entries.push({ routine, at, eventContext: events.map(describe).join("\n\n") });
       keys.push(`${routine.id}:${runKey}`);
@@ -81,6 +85,8 @@ export function eventRoutineRunner(deps: EventRoutineDeps) {
 
   return {
     mail(home: EventRoutineHome, now: Date, mailbox: string) {
+      const source = ["mail", mailbox];
+      const day = localDateOf(now, deps.timeZone);
       let activeMail: Promise<Routine[]> | undefined;
       const routines = () => (activeMail ??= active(now, "mail"));
       const matches = (routine: Routine, email: EmailSummary) =>
@@ -97,13 +103,24 @@ export function eventRoutineRunner(deps: EventRoutineDeps) {
       }
       return {
         async select(arrivals: readonly EmailSummary[]) {
-          const selected = (await grouped(arrivals)).flatMap(({ events }) => events);
-          return [...new Map(selected.map((email) => [email.id, email])).values()];
+          const matches = (await grouped(arrivals)).filter(({ events }) => events.length);
+          if (!matches.length) return [];
+          let remaining = await remainingRoutineRuns(deps.cache, day);
+          const selected = new Map<string, EmailSummary>();
+          for (const { routine, events } of matches) {
+            const runKey = eventRunKey(source, events.map((email) => email.id));
+            if (!(await hasRoutineRunSlot(deps.cache, routine.id, runKey))) {
+              if (remaining <= 0) continue;
+              remaining -= 1;
+            }
+            for (const email of events) selected.set(email.id, email);
+          }
+          return [...selected.values()];
         },
         async deliver(arrivals: readonly EmailSummary[]) {
           if (!arrivals.length) return;
           await dispatch(
-            home, now, ["mail", mailbox],
+            home, now, source,
             await grouped(arrivals),
             (email) => email.id,
             (email) => describeEmailSummary(email, [...routineTags, "new_email", "calendar_change"]).content,

@@ -3,12 +3,15 @@ import { test } from "node:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 
 import { eventRoutineRunner, type EventRoutineRunner } from "#lib/event-routine-runner.js";
+import { briefingMail } from "#lib/google-briefing.js";
 import { GoogleNeedsConnectingError, type EmailSummary } from "#lib/google.js";
 import { memoryDocumentStore } from "#lib/json-document.js";
 import { mailPushHandler, mailRunHandler, type MailHome, type MailPushDeps } from "#lib/mail-routes.js";
-import { MailboxStateConflict, type MailboxReader, type MailboxState, type MailboxStateStore } from "#lib/new-mail.js";
-import { addRoutine, type RoutinesDocument } from "#lib/routines.js";
+import { deliveredMail, MailboxStateConflict, type MailboxReader, type MailboxState, type MailboxStateStore } from "#lib/new-mail.js";
+import { takeRoutineRunSlot } from "#lib/routine-runner.js";
+import { addRoutine, maxRunsPerDay, type RoutinesDocument } from "#lib/routines.js";
 import { memoryCache, type SharedCache } from "#lib/shared-cache.js";
+import { localDateOf } from "#lib/zoned-time.js";
 
 const audience = "https://adam.test/eve/v1/mail/push";
 const serviceAccount = "push@adam.iam.gserviceaccount.com";
@@ -149,7 +152,7 @@ function runRequest(body: unknown, messageId = "msg-1"): Request {
 function runHandler(
   overrides: {
     verify?: boolean; account?: string | null | Error; mailboxStore?: MailboxStateStore; cache?: SharedCache;
-    routines?: EventRoutineRunner; reader?: MailboxReader;
+    routines?: EventRoutineRunner; reader?: MailboxReader; now?: () => number;
   } = {},
 ) {
   const messages: string[] = [];
@@ -165,6 +168,7 @@ function runHandler(
     isListed: async () => true,
     reader: () => overrides.reader ?? inbox(),
     ...(overrides.routines && { routines: overrides.routines }),
+    ...(overrides.now && { now: overrides.now }),
   });
   const home = async (): Promise<MailHome> => ({ owner, deliver: async (message) => void messages.push(message) });
   return { handler, home, messages };
@@ -348,4 +352,39 @@ test("overlapping mail routines keep the same selections across a timestamp tie"
   await mail.deliver(claimed);
   assert.equal(messages.length, 1);
   assert.match(messages[0]!, /id="a-mike"/u);
+});
+
+test("mail matched only by a capped routine stays eligible for the briefing", async () => {
+  const now = new Date("2026-10-18T01:00:05Z");
+  const timeZone = "Australia/Brisbane";
+  const cache = memoryCache();
+  const routines = memoryDocumentStore<RoutinesDocument>();
+  const mailboxStore = store({ historyId: "100", emailAddress: "me@gmail.example", checkpointedAt: now.getTime(), delivered: [] });
+  const routine = await addRoutine(routines, {
+    name: "Mia", instruction: "Summarize matching mail.", schedule: { event: "mail", senders: ["mia@example.com"] },
+  }, { now: new Date(now.getTime() - 2 * 60 * 60_000), timeZone });
+  for (let index = 0; index < maxRunsPerDay; index += 1) {
+    assert.equal(await takeRoutineRunSlot(cache, routine.id, `earlier-${index}`, localDateOf(now, timeZone)), true);
+  }
+  const baseMail = (await inbox().summaries(["a"]))[0]!;
+  const older = { ...baseMail, id: "mia-older", date: new Date(now.getTime() - 60 * 60_000) };
+  const mail = [older, ...Array.from({ length: 10 }, (_, index) => ({
+    ...baseMail, id: `other-${index}`, from: "other@example.com", date: new Date(now.getTime() - 30 * 60_000),
+  }))];
+  const { handler, home, messages } = runHandler({
+    cache, mailboxStore, now: () => now.getTime(),
+    reader: {
+      ...inbox(),
+      history: async () => ({ addedMessageIds: mail.map(({ id }) => id), historyId: "120", nextPageToken: null }),
+      summaries: async (ids) => mail.filter(({ id }) => ids.includes(id)),
+    },
+    routines: eventRoutineRunner({ store: routines, cache, timeZone, timeContext: () => "time", formatDateTime: (d) => d.toISOString() }),
+  });
+  const response = await handler(runRequest({ emailAddress: "me@gmail.example" }), home);
+  assert.deepEqual(await response.json(), { ok: true, kind: "delivered", count: 10 });
+  assert.equal(messages.length, 1);
+  assert.match(messages[0]!, /<new_email/u);
+  assert.doesNotMatch(messages[0]!, /mia-older/u);
+  const delivered = await deliveredMail(mailboxStore, "personal");
+  assert.deepEqual(briefingMail(mail, new Map([["personal", delivered]]), { now, scheduledAt: now }).emails, [older]);
 });
