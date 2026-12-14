@@ -16,6 +16,7 @@ export default defineEval({
   async test(t) {
     const turn = await t.send("cool, thanks 🙏");
     t.succeeded();
+    t.notCalledTool("tapback");
     const reply = turn.message ?? "";
     t.check(reply, minimal);
     assertHouseStyle(t, reply);

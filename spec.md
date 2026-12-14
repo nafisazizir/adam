@@ -233,6 +233,11 @@ stub the route).
   everyone else's; its context says others can read the replies, and a sign-in link is never posted
   there, Adam asks the owner to text directly instead. The photon auth carries `thread_id` and
   `direct` (`"true"`/`"false"`, from `ctx.thread.isDM` on the inbound message).
+- **Reaction replies** (`agent/tools/tapback.ts`): Adam can acknowledge the owner's current iMessage
+  with a standard tapback or a single emoji. Eve's Photon tool targets the latest inbound message
+  in the conversation without taking a message ID from the model. Success ends the turn without
+  a text bubble. Only owner-chat turns can use it, even when a background turn runs in the same
+  conversation.
 - **Owner-chat gates** (`isOwnerChat`, `isOwnerDirectChat` in `agent/lib/delivery.ts`): because only
   the owner reaches a photon turn, an auth that `deliveryChannelForAuth` resolves means "the owner is
   chatting"; background turns (debriefs, coding updates, the briefing, reminders) keep their own
@@ -885,7 +890,7 @@ stub the route).
   and `ringOwnerRefusal` in `lib/ring-owner.ts`; `knownOwner` (the owner the call routes and
   `call_owner` admit) in `lib/known-owner.ts`; `briefingMessage` and `briefingSections` in `lib/briefing.ts`; `googleBriefingSection` in `lib/google-briefing.ts`; `sharedCache`, `sealedCache` and `secretCache` (Vercel Runtime Cache, best effort; sealed and HMAC-named for anything another project must not read) in `lib/shared-cache.ts`; `watchGoogleAccounts` and `stopWatchingGoogleAccount` in `lib/google-watch.ts` (over `watchMailboxes` in `lib/mail-watch.ts` and `watchCalendars` in `lib/calendar-watch.ts`); `coalescedRun` and `takeDailyRun` in `lib/coalesce.ts`; `notionConnection` in `lib/notion.ts`; and workout auth,
   message builders, sport skips, and the shared workout reference schema in `lib/workouts.ts`.
-- **Tools** (`agent/tools/`): `schedule_reminder`, `cancel_reminder`, `list_reminders`, `create_routine`,
+- **Tools** (`agent/tools/`): `tapback`, `schedule_reminder`, `cancel_reminder`, `list_reminders`, `create_routine`,
   `list_routines`, `update_routine`, `delete_routine`, `note_routine_run`, `generate_speech`,
   `transcribe_audio`, `watch_video`, `start_coding_session`, `list_coding_sessions`, `get_coding_session`,
   `message_coding_session`, `stop_coding_session`, `list_coding_repos`, `merge_pull_request`
