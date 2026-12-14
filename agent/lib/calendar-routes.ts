@@ -1,5 +1,3 @@
-import type { SessionAuthContext } from "eve/context";
-
 import {
   CalendarTooLargeError,
   calendarAuth,
@@ -13,6 +11,7 @@ import {
   type CalendarReader,
 } from "#lib/calendar-changes.js";
 import { parseCalendarNotification, type CalendarChannelTokens } from "#lib/calendar-push.js";
+import type { EventRoutineHome, EventRoutineRunner } from "#lib/event-routine-runner.js";
 import { GoogleApiError, GoogleNeedsConnectingError, type GoogleOwner } from "#lib/google.js";
 import { parseJson } from "#lib/qstash.js";
 import type { SharedCache } from "#lib/shared-cache.js";
@@ -68,15 +67,13 @@ function isPermanent(error: unknown): boolean {
   return error instanceof GoogleApiError && error.status >= 400 && error.status < 500 && error.status !== 429;
 }
 
-export interface CalendarHome {
-  readonly owner: GoogleOwner;
-  deliver(message: string, auth: SessionAuthContext): Promise<void>;
-}
+export type CalendarHome = EventRoutineHome;
 
 export interface CalendarRunRouteDeps {
   readonly cache: SharedCache;
   readonly timeContext: () => string;
   readonly now?: () => number;
+  readonly routines?: Pick<EventRoutineRunner, "calendar">;
   verify(request: Request, body: string): Promise<boolean>;
   isListed(owner: GoogleOwner, account: string): Promise<boolean>;
   ownerAddresses(owner: GoogleOwner): Promise<readonly string[]>;
@@ -117,8 +114,14 @@ export function calendarRunHandler(deps: CalendarRunRouteDeps) {
         reader: deps.reader(owner, run.account, run.calendarId),
         ...(deps.now ? { now: deps.now } : {}),
         ownerAddresses: () => deps.ownerAddresses(owner),
-        deliver: (changes) =>
-          target.deliver(calendarChangeMessage(run.account, changes, deps.timeContext()), calendarAuth(owner, run.account)),
+        async deliver(changes) {
+          const now = (deps.now ?? Date.now)();
+          await deps.routines?.calendar(target, new Date(now), run.account, run.calendarId, changes);
+          await target.deliver(
+            calendarChangeMessage(run.account, changes, deps.timeContext(), now),
+            calendarAuth(owner, run.account),
+          );
+        },
       });
       console.log(`[calendar] ${run.account}: ${JSON.stringify(outcome)}`);
       return Response.json({ ok: true, ...outcome });

@@ -2,9 +2,8 @@ import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { ownerChatRefusal } from "#lib/delivery.js";
-import { recurrenceSchema } from "#lib/recurrence.js";
 import { armRoutineRun, blobRoutineStore } from "#lib/routine-store.js";
-import { changeRoutine, listRoutines, restoreRoutine, routineDateSchema, routineView } from "#lib/routines.js";
+import { changeRoutine, listRoutines, restoreRoutine, routineDateSchema, routineScheduleSchema, routineView } from "#lib/routines.js";
 import { formatUserDateTime, userTimeZone } from "#lib/time.js";
 
 export default defineTool({
@@ -15,10 +14,10 @@ export default defineTool({
     id: z.string().min(1).describe("The routine id from list_routines."),
     name: z.string().min(1).max(60).optional(),
     instruction: z.string().min(1).max(2000).optional(),
-    schedule: recurrenceSchema.optional().describe("The whole new schedule, shaped as in create_routine."),
-    startsOn: routineDateSchema.optional().describe("Local date YYYY-MM-DD the new schedule counts from."),
+    schedule: routineScheduleSchema.optional().describe("The whole new schedule or event trigger, shaped as in create_routine."),
+    startsOn: routineDateSchema.optional().describe("Local date YYYY-MM-DD the routine can start running."),
     endsOn: routineDateSchema.nullable().optional().describe("New last local date YYYY-MM-DD, or null to run with no end."),
-    paused: z.boolean().optional().describe("true pauses it; false resumes it from its next slot."),
+    paused: z.boolean().optional().describe("true pauses it; false resumes it for future occurrences."),
   }),
   async execute({ id, ...patch }, ctx) {
     const refusal = ownerChatRefusal("Changing a routine", ctx.session.auth.current);

@@ -100,6 +100,7 @@ export function mailAuth(owner: HomeOwner, account: string): SessionAuthContext 
 
 const claimSchema = z.object({
   ids: z.array(z.string()),
+  routineIds: z.array(z.string()).optional(),
   claimId: z.string(),
   claimedAt: z.number(),
 });
@@ -179,7 +180,8 @@ export interface MailRunDeps {
   readonly now?: () => number;
   // Checked before any state is written, so a run queued before a disconnect cannot recreate it.
   isListed(): Promise<boolean>;
-  deliver(emails: readonly EmailSummary[]): Promise<void>;
+  selectRoutineMail?(arrivals: readonly EmailSummary[]): Promise<EmailSummary[]>;
+  deliver(emails: readonly EmailSummary[], routineMail: readonly EmailSummary[]): Promise<void>;
 }
 
 function isTooOld(error: unknown): boolean {
@@ -261,7 +263,7 @@ async function updateState<T>(
 type Decision =
   | { readonly kind: "leased" }
   | { readonly kind: "quiet"; readonly checked: number }
-  | { readonly kind: "claimed"; readonly emails: EmailSummary[] };
+  | { readonly kind: "claimed"; readonly emails: EmailSummary[]; readonly routineMail: EmailSummary[] };
 
 // Exactly-once rests on the claim: mail is marked delivered and leased to this run in one
 // conditional write before it is sent. Another run skips a live lease and takes over only an
@@ -332,16 +334,20 @@ async function runMailbox(account: string, deps: MailRunDeps): Promise<MailRunOu
   }
 
   let candidates: EmailSummary[];
+  const ids = [...new Set(added.ids)].slice(-maxCandidates);
   if (added.truncated) {
     console.warn(`[mail] ${account} has more history than a run reads; checking its newest unread mail instead`);
     candidates = await mailbox.recentUnread();
   } else {
-    const ids = [...new Set(added.ids)].slice(-maxCandidates);
     candidates = ids.length ? await mailbox.summaries(ids) : [];
   }
+  const selectRoutineMail = async (arrivals: readonly EmailSummary[]) =>
+    arrivals.length && deps.selectRoutineMail ? deps.selectRoutineMail(arrivals) : [];
   const found = noteworthy(candidates);
+  const arrivals = candidates.filter((email) => ids.includes(email.id));
 
-  if (!found.length && !cursor.openClaim && now - cursor.checkpointedAt < checkpointEveryMs) {
+  if (!found.length && !cursor.openClaim && now - cursor.checkpointedAt < checkpointEveryMs &&
+      !(await selectRoutineMail(arrivals)).length) {
     await writeCursor(cache, account, { ...cursor, historyId: added.historyId });
     return { kind: "quiet", checked: candidates.length };
   }
@@ -352,17 +358,25 @@ async function runMailbox(account: string, deps: MailRunDeps): Promise<MailRunOu
     const delivered = new Set(state?.delivered ?? []);
 
     let carried: string[] = [];
+    let carriedRoutineIds: string[] = [];
     const claim = state?.claim;
     if (claim && !(await cache.get(deliveredKey(claim.claimId)))) {
       const age = now - claim.claimedAt;
       if (claim.claimId === claimId) carried = claim.ids;
       else if (age < claimLeaseMs) return { next: null, result: { kind: "leased" } };
       else if (age < takeoverWindowMs && !cacheWasCold) carried = claim.ids;
+      if (carried.length) carriedRoutineIds = claim.routineIds ?? [];
     }
 
     const fresh = found.filter((email) => !delivered.has(email.id));
     const missing = carried.filter((id) => !fresh.some((email) => email.id === id));
-    const emails = noteworthy([...fresh, ...(missing.length ? await mailbox.summaries(missing) : [])]);
+    const recovered = missing.length ? await mailbox.summaries(missing) : [];
+    const normalMail = noteworthy([...fresh, ...recovered]);
+    const routineMail = await selectRoutineMail([
+      ...arrivals.filter((email) => !delivered.has(email.id)),
+      ...recovered.filter((email) => carriedRoutineIds.includes(email.id)),
+    ]);
+    const emails = [...new Map([...normalMail, ...routineMail].map((email) => [email.id, email])).values()];
 
     if (!emails.length) {
       const due = !state || now - state.checkpointedAt >= checkpointEveryMs || carried.length > 0;
@@ -379,9 +393,9 @@ async function runMailbox(account: string, deps: MailRunDeps): Promise<MailRunOu
         emailAddress,
         checkpointedAt: now,
         delivered: [...new Set([...delivered, ...ids])].slice(-maxDeliveredIds),
-        claim: { ids, claimId, claimedAt: now },
+        claim: { ids, claimId, claimedAt: now, ...(routineMail.length && { routineIds: routineMail.map((email) => email.id) }) },
       },
-      result: { kind: "claimed", emails },
+      result: { kind: "claimed", emails: normalMail, routineMail },
     };
   }, isListed);
 
@@ -392,10 +406,10 @@ async function runMailbox(account: string, deps: MailRunDeps): Promise<MailRunOu
   }
 
   await writeCursor(cache, account, { historyId: added.historyId, emailAddress, checkpointedAt: now, openClaim: true });
-  await deps.deliver(decision.emails);
+  await deps.deliver(decision.emails, decision.routineMail);
   await cache.set(deliveredKey(claimId), true, deliveredMarkerTtlSeconds);
   await writeCursor(cache, account, { historyId: added.historyId, emailAddress, checkpointedAt: now, openClaim: false });
-  return { kind: "delivered", count: decision.emails.length };
+  return { kind: "delivered", count: new Set([...decision.emails, ...decision.routineMail].map((email) => email.id)).size };
 }
 
 export type WatchOutcome = "watching" | "started" | "needs_connecting" | "failed";

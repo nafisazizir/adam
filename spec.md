@@ -151,7 +151,7 @@ stub the route).
   workout address doubles as its idempotency key. Ingress and nudge use separate QStash
   deduplication IDs (QStash remembers them for only ten minutes) for at most one analysis and one message per workout.
 - **Routines** (`agent/lib/routines.ts`, `agent/channels/routines.ts`, five tools): standing
-  instructions the owner sets up in chat that run on a recurring schedule, like Grok's routines but in
+  instructions the owner sets up in chat that run on a recurring schedule or a matching event, like Grok's routines but in
   Adam's one conversation: a run is a `<routines>` message delivered into the home thread, so Adam picks
   up where the chat left off instead of starting fresh.
   - **Three layers.** `lib/timer.ts` (§3) fires at an instant; `lib/recurrence.ts` is a pure
@@ -168,6 +168,12 @@ stub the route).
     it. The timer key is the instant (`routines-<iso>`), and the body names only the instant, so
     routines due together share one delivery and one turn. Nothing is ever cancelled: pausing, editing
     or deleting just changes the document, and a stale timer finds nothing due.
+  - **Event triggers.** A routine can instead match incoming inbox mail from any exact address in its
+    sender list (case-insensitive), or the external changes the calendar channel reports. Both channels
+    match in code after ingesting the provider's changes, not from text in the model. Mail matching does
+    not depend on ordinary notification filters. Matching routines get a queued routine turn with
+    their matched, untrusted event context; ordinary notification turns keep their existing rules.
+    Events use the same daily run cap and do not arm timers.
   - **Claiming.** `claimDueRoutines` advances every routine due within a minute in one conditional
     write; that write is the claim, so a duplicate or concurrent delivery finds nothing left. A run more
     than an hour late (a lost timer, an outage) is skipped and re-armed, the way Grok drops missed runs.
@@ -1549,9 +1555,9 @@ plans, OAuth consent screens, logging in to accounts) are listed so a brief can 
     - **Seam.** `lib/timer.ts` is the only file that knows QStash's delay limit; moving to Cloudflare
       Durable Object alarms or a paid QStash plan is a change there. Recurrence and routines know
       instants only.
-    - **Next.** Event triggers (a routine that runs when mail from a listed sender arrives, or on a
-      calendar change), matched in code from the existing `mail` and `calendar` channels, never by the
-      model; a keyed webhook trigger.
+    - **Event triggers.** Built for mail from a listed sender and calendar changes, matched in code
+      from the existing `mail` and `calendar` channels, never by the model.
+    - **Next.** A keyed webhook trigger.
 11. **Multi-user hardening.** Per-user Connect OAuth for connections, per-user reminder/memory keys,
     auth on inbound routes, and an identity layer (Redis or Postgres) mapping an iMessage handle and
     a WhatsApp number to the same logical user. `admitSender` becomes a lookup of the sender in

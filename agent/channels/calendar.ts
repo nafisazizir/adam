@@ -3,6 +3,7 @@ import { defineChannel, POST } from "eve/channels";
 import { calendarPushHandler, calendarRunHandler } from "#lib/calendar-routes.js";
 import { calendarReader, calendarTokens } from "#lib/calendar-watch.js";
 import { homeDelivery } from "#lib/delivery.js";
+import { eventRoutines } from "#lib/event-routine-runner.js";
 import { calendarProcessPath, calendarPushPath, env } from "#lib/env.js";
 import { google } from "#lib/google.js";
 import { hasValidCallbackSignature, publishCallback } from "#lib/qstash.js";
@@ -19,6 +20,7 @@ const push = calendarPushHandler({
 });
 
 const processRun = calendarRunHandler({
+  routines: eventRoutines,
   cache: secretCache,
   timeContext: () => currentTimeContext(),
   verify: (request, body) => hasValidCallbackSignature(request, body, env.calendarProcessUrl),
@@ -37,8 +39,8 @@ export default defineChannel({
         const { channel, target, owner } = home;
         return {
           owner,
-          async deliver(message, auth) {
-            await channel.deliver({ to, message, target, auth, turnPolicy: "queue" });
+          async deliver(message, auth, idempotencyKey) {
+            await channel.deliver({ to, message, target, auth, turnPolicy: "queue", ...(idempotencyKey && { idempotencyKey }) });
           },
         };
       }),

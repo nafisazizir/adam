@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import type { SessionAuthContext } from "eve/context";
 import type { JWTVerifyGetKey } from "jose";
 
+import type { EventRoutineHome, EventRoutineRunner } from "#lib/event-routine-runner.js";
 import { GoogleNeedsConnectingError, type GoogleOwner } from "#lib/google.js";
 import {
   coalescedMailRun,
@@ -79,16 +79,14 @@ export function mailPushHandler(deps: MailPushDeps) {
   };
 }
 
-export interface MailHome {
-  readonly owner: GoogleOwner;
-  deliver(message: string, auth: SessionAuthContext): Promise<void>;
-}
+export type MailHome = EventRoutineHome;
 
 export interface MailRunDepsForRoute {
   readonly store: MailboxStateStore;
   readonly cache: SharedCache;
   readonly timeContext: () => string;
   readonly now?: () => number;
+  readonly routines?: Pick<EventRoutineRunner, "mail">;
   verify(request: Request, body: string): Promise<boolean>;
   accountWithAddress(owner: GoogleOwner, address: string): Promise<string | null>;
   isListed(owner: GoogleOwner, account: string): Promise<boolean>;
@@ -125,6 +123,7 @@ export function mailRunHandler(deps: MailRunDepsForRoute) {
       }
 
       const mailbox = account;
+      const routines = deps.routines?.mail(target, new Date((deps.now ?? Date.now)()), parsed.data.emailAddress);
       const outcome = await processMailbox(mailbox, {
         store: deps.store,
         cache: deps.cache,
@@ -133,7 +132,11 @@ export function mailRunHandler(deps: MailRunDepsForRoute) {
         emailAddress: parsed.data.emailAddress,
         isListed: () => deps.isListed(owner, mailbox),
         ...(deps.now ? { now: deps.now } : {}),
-        deliver: (emails) => target.deliver(newEmailMessage(mailbox, emails, deps.timeContext()), mailAuth(owner, mailbox)),
+        ...(routines && { selectRoutineMail: routines.select }),
+        async deliver(emails, routineMail) {
+          await routines?.deliver(routineMail);
+          if (emails.length) await target.deliver(newEmailMessage(mailbox, emails, deps.timeContext()), mailAuth(owner, mailbox));
+        },
       });
       console.log(`[mail] ${mailbox}: ${JSON.stringify(outcome)}`);
       // A live lease means another run is delivering; 409 has QStash retry once it settles.

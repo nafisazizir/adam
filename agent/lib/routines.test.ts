@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { memoryDocumentStore } from "#lib/json-document.js";
 import type { Recurrence } from "#lib/recurrence.js";
+import { matchesMailSender } from "#lib/routine-trigger.js";
 import {
   addRoutine,
   changeRoutine,
@@ -13,6 +14,8 @@ import {
   releaseRoutines,
   restoreRoutine,
   routineAuth,
+  routineScheduleSchema,
+  routineView,
   type RoutinesDocument,
   routinesDocumentSchema,
   routinesMessage,
@@ -38,6 +41,35 @@ test("a new routine is scheduled for its first run", async () => {
   const routine = await addRoutine(routines, { name: "health checkpoint", instruction: "do it", schedule: fortnightly }, at(created));
   assert.equal(routine.nextRunAt, firstCheckpoint);
   assert.equal(routines.value?.routines.length, 1);
+});
+
+test("an event routine survives storage and switches between event and timer triggers", async () => {
+  const routines = store();
+  const schedule = { event: "mail" as const, senders: ["mia@example.com"] };
+  const routine = await addRoutine(routines, { name: "Mia's mail", instruction: "do it", schedule }, at(created));
+  assert.equal(routine.nextRunAt, null);
+  assert.equal(routineView(routine, format).schedule, "incoming mail from mia@example.com");
+  assert.deepEqual(routinesDocumentSchema.parse(routines.value).routines[0]?.schedule, schedule);
+  const timer = await changeRoutine(routines, routine.id, { schedule: fortnightly }, at(created));
+  assert.equal(timer?.nextRunAt, firstCheckpoint);
+  await changeRoutine(routines, routine.id, { schedule: { event: "calendar" } }, at(created));
+  assert.deepEqual(await claimDueRoutines(routines, at(firstCheckpoint)), { due: [], skipped: [], arm: [] });
+  assert.equal(routines.value?.routines[0]?.nextRunAt, null);
+});
+
+test("mail schedules require addresses and match only a single From mailbox", () => {
+  for (const senders of [[], ["Mia"], ["*@example.com"]]) {
+    assert.equal(routineScheduleSchema.safeParse({ event: "mail", senders }).success, false);
+  }
+  const senders = ["mia@example.com"];
+  assert.equal(matchesMailSender(senders, "Mia <MIA@EXAMPLE.COM>"), true);
+  assert.equal(matchesMailSender(senders, "mia@example.com"), true);
+  assert.equal(matchesMailSender(senders, "Example, Mia <mia@example.com>"), true);
+  assert.equal(matchesMailSender(senders, "Mia <mia@example.com> (work)"), true);
+  assert.equal(matchesMailSender(senders, "mia@example.com (Mia)"), true);
+  assert.equal(matchesMailSender(senders, '"mia@example.com" <other@example.com>'), false);
+  assert.equal(matchesMailSender(senders, "Other <other@example.com>, Mia <mia@example.com>"), false);
+  assert.equal(matchesMailSender(senders, "mia@example.com.evil.test"), false);
 });
 
 test("a routine that would end before its first run is refused", async () => {

@@ -5,25 +5,34 @@ import { homeDelivery } from "#lib/delivery.js";
 import { armRoutineRun, blobRoutineStore } from "#lib/routine-store.js";
 import {
   claimDueRoutines,
-  type DueRoutine,
   maxRunsPerDay,
   releaseRoutines,
   routineAuth,
   routinesMessage,
+  type DueRoutine,
 } from "#lib/routines.js";
-import { sharedCache } from "#lib/shared-cache.js";
+import { sharedCache, type SharedCache } from "#lib/shared-cache.js";
 import { currentTimeContext, formatUserDateTime, userLocalDate, userTimeZone } from "#lib/time.js";
 
-// A backstop: the run budget in lib/routines.ts already keeps active routines within it.
 const dailyRunCap = maxRunsPerDay;
+const dailyRunsKey = "routine-runs";
 const slotTtlSeconds = 2 * 24 * 60 * 60;
+const routineRunSlotKey = (id: string, runKey: string) => `routine-slot:${id}:${runKey}`;
+
+export async function remainingRoutineRuns(cache: SharedCache, day: string): Promise<number> {
+  const used = Number(await cache.get(`${dailyRunsKey}:${day}`)) || 0;
+  return Math.max(0, dailyRunCap - used);
+}
+
+export async function hasRoutineRunSlot(cache: SharedCache, id: string, runKey: string): Promise<boolean> {
+  return Boolean(await cache.get(routineRunSlotKey(id, runKey)));
+}
 
 // A retried delivery of the same run reuses its slot, so failures cannot spend the day's cap.
-async function takeRunSlot(entry: DueRoutine, day: string): Promise<boolean> {
-  const slot = `routine-slot:${entry.routine.id}:${entry.at}`;
-  if (await sharedCache.get(slot)) return true;
-  if (!(await takeDailyRun(sharedCache, { key: "routine-runs", day, cap: dailyRunCap, label: "routines" }))) return false;
-  await sharedCache.set(slot, true, slotTtlSeconds);
+export async function takeRoutineRunSlot(cache: SharedCache, id: string, runKey: string, day: string): Promise<boolean> {
+  if (await hasRoutineRunSlot(cache, id, runKey)) return true;
+  if (!(await takeDailyRun(cache, { key: dailyRunsKey, day, cap: dailyRunCap, label: "routines" }))) return false;
+  await cache.set(routineRunSlotKey(id, runKey), true, slotTtlSeconds);
   return true;
 }
 
@@ -48,7 +57,7 @@ export async function runDueRoutines(to: RouteHandlerArgs["to"], now: Date = new
   const day = userLocalDate(now);
   const due: DueRoutine[] = [];
   for (const entry of claim.due) {
-    if (await takeRunSlot(entry, day)) due.push(entry);
+    if (await takeRoutineRunSlot(sharedCache, entry.routine.id, entry.at, day)) due.push(entry);
     else console.warn(`[routines] dropped ${entry.routine.id}'s run at ${entry.at}: over today's cap of ${dailyRunCap}`);
   }
   if (!due.length) return;

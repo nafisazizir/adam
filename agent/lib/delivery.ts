@@ -15,6 +15,7 @@ export interface DeliveryChannel {
     target: Record<string, unknown>;
     auth: SessionAuthContext;
     turnPolicy?: TurnPolicy;
+    idempotencyKey?: string;
   }): Promise<Session>;
 }
 
@@ -31,10 +32,11 @@ const photonDelivery: DeliveryChannel = {
     const threadId = attribute(auth, "thread_id");
     return threadId ? { threadId, adapterName: photonAdapterName } : null;
   },
-  deliver({ to, message, target, auth, turnPolicy }) {
+  deliver({ to, message, target, auth, turnPolicy, idempotencyKey }) {
     return to(photon, target as { threadId: string; adapterName: string }).send(message, {
       auth,
       turnPolicy,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
     });
   },
 };
