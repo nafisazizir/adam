@@ -86,19 +86,23 @@ export function eventRoutineRunner(deps: EventRoutineDeps) {
       const matches = (routine: Routine, email: EmailSummary) =>
         "event" in routine.schedule && routine.schedule.event === "mail" &&
         matchesMailSender(routine.schedule.senders, email.from);
+      async function grouped(arrivals: readonly EmailSummary[]) {
+        const newest = [...arrivals].sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
+        return (await routines()).map((routine) => ({
+          routine,
+          events: newest.filter((email) => matches(routine, email)).slice(0, maxEmailsPerTrigger),
+        }));
+      }
       return {
         async select(arrivals: readonly EmailSummary[]) {
-          const configured = await routines();
-          return arrivals
-            .filter((email) => configured.some((routine) => matches(routine, email)))
-            .sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0))
-            .slice(0, maxEmailsPerTrigger);
+          const selected = (await grouped(arrivals)).flatMap(({ events }) => events);
+          return [...new Map(selected.map((email) => [email.id, email])).values()];
         },
         async deliver(arrivals: readonly EmailSummary[]) {
           if (!arrivals.length) return;
           await dispatch(
             home, now, ["mail", mailbox],
-            (await routines()).map((routine) => ({ routine, events: arrivals.filter((email) => matches(routine, email)) })),
+            await grouped(arrivals),
             (email) => email.id,
             (email) => describeEmailSummary(email, [...routineTags, "new_email", "calendar_change"]).content,
           );

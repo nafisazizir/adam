@@ -344,9 +344,10 @@ async function runMailbox(account: string, deps: MailRunDeps): Promise<MailRunOu
   const selectRoutineMail = async (arrivals: readonly EmailSummary[]) =>
     arrivals.length && deps.selectRoutineMail ? deps.selectRoutineMail(arrivals) : [];
   const found = noteworthy(candidates);
-  const arrivals = await selectRoutineMail(candidates.filter((email) => ids.includes(email.id)));
+  const arrivals = candidates.filter((email) => ids.includes(email.id));
 
-  if (!found.length && !arrivals.length && !cursor.openClaim && now - cursor.checkpointedAt < checkpointEveryMs) {
+  if (!found.length && !cursor.openClaim && now - cursor.checkpointedAt < checkpointEveryMs &&
+      !(await selectRoutineMail(arrivals)).length) {
     await writeCursor(cache, account, { ...cursor, historyId: added.historyId });
     return { kind: "quiet", checked: candidates.length };
   }
@@ -371,10 +372,10 @@ async function runMailbox(account: string, deps: MailRunDeps): Promise<MailRunOu
     const missing = carried.filter((id) => !fresh.some((email) => email.id === id));
     const recovered = missing.length ? await mailbox.summaries(missing) : [];
     const normalMail = noteworthy([...fresh, ...recovered]);
-    const routineMail = [
+    const routineMail = await selectRoutineMail([
       ...arrivals.filter((email) => !delivered.has(email.id)),
-      ...(await selectRoutineMail(recovered.filter((email) => carriedRoutineIds.includes(email.id)))),
-    ].slice(0, maxEmailsPerTrigger);
+      ...recovered.filter((email) => carriedRoutineIds.includes(email.id)),
+    ]);
     const emails = [...new Map([...normalMail, ...routineMail].map((email) => [email.id, email])).values()];
 
     if (!emails.length) {

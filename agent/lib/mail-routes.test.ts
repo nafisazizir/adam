@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 
-import { eventRoutineRunner } from "#lib/event-routine-runner.js";
+import { eventRoutineRunner, type EventRoutineRunner } from "#lib/event-routine-runner.js";
 import { GoogleNeedsConnectingError, type EmailSummary } from "#lib/google.js";
 import { memoryDocumentStore } from "#lib/json-document.js";
 import { mailPushHandler, mailRunHandler, type MailHome, type MailPushDeps } from "#lib/mail-routes.js";
@@ -147,7 +147,10 @@ function runRequest(body: unknown, messageId = "msg-1"): Request {
 }
 
 function runHandler(
-  overrides: { verify?: boolean; account?: string | null | Error; mailboxStore?: MailboxStateStore; cache?: SharedCache } = {},
+  overrides: {
+    verify?: boolean; account?: string | null | Error; mailboxStore?: MailboxStateStore; cache?: SharedCache;
+    routines?: EventRoutineRunner; reader?: MailboxReader;
+  } = {},
 ) {
   const messages: string[] = [];
   const handler = mailRunHandler({
@@ -160,7 +163,8 @@ function runHandler(
       return overrides.account === undefined ? "personal" : overrides.account;
     },
     isListed: async () => true,
-    reader: () => inbox(),
+    reader: () => overrides.reader ?? inbox(),
+    ...(overrides.routines && { routines: overrides.routines }),
   });
   const home = async (): Promise<MailHome> => ({ owner, deliver: async (message) => void messages.push(message) });
   return { handler, home, messages };
@@ -286,4 +290,37 @@ test("event routine webhook: only incoming inbox mail from a listed sender trigg
   assert.equal((await handler(runRequest(body, "msg-mixed"), home)).status, 200);
   assert.equal(turns.length, 3);
   console.log("[verify] Replayed mail callback: no additional turns");
+});
+
+test("a busy sender's batch does not crowd out a different mail routine", async () => {
+  const cache = memoryCache();
+  const routines = memoryDocumentStore<RoutinesDocument>();
+  const now = new Date();
+  const timeZone = "Australia/Brisbane";
+  for (const [name, sender] of [["Mia", "mia@example.com"], ["Mike", "mike@example.com"]] as const) {
+    await addRoutine(routines, {
+      name, instruction: "Summarize matching mail.", schedule: { event: "mail", senders: [sender] },
+    }, { now, timeZone });
+  }
+  const baseMail = (await inbox().summaries(["a"]))[0]!;
+  const mail = Array.from({ length: 11 }, (_, index) => ({
+    ...baseMail, id: `mia-${index}`, unread: false, date: new Date(now.getTime() + index),
+  }));
+  mail.push({ ...baseMail, id: "mike-older", from: "mike@example.com", unread: false, date: new Date(now.getTime() - 1) });
+  const { handler, home, messages } = runHandler({
+    cache,
+    reader: {
+      ...inbox(),
+      history: async () => ({ addedMessageIds: mail.map(({ id }) => id), historyId: "120", nextPageToken: null }),
+      summaries: async (ids) => mail.filter(({ id }) => ids.includes(id)),
+    },
+    routines: eventRoutineRunner({ store: routines, cache, timeZone, timeContext: () => "time", formatDateTime: (d) => d.toISOString() }),
+  });
+  assert.deepEqual(await (await handler(runRequest({ emailAddress: "me@gmail.example" }), home)).json(), {
+    ok: true, kind: "delivered", count: 11,
+  });
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0]!.match(/id="mia-/gu)?.length, 10);
+  assert.doesNotMatch(messages[0]!, /id="mia-0"/u);
+  assert.match(messages[0]!, /id="mike-older"/u);
 });
