@@ -16,6 +16,7 @@ function canWriteMemory(auth: SessionAuthContext | null): boolean {
 }
 
 const provider = guardedMemory(fileMemory(), { label: "owner-memory", canWrite: canWriteMemory });
+const callMemoryTimeoutMs = 1_500;
 
 export function ownerMemory() {
   return defineMemory({
@@ -49,7 +50,7 @@ function ownerMemoryKey(namespace: string, scope: readonly string[]): string {
   return digest("memscope1_", Buffer.from("eve-memory-composite-v1\0"), lengthPrefixed(namespaceKey), lengthPrefixed(scopeKey));
 }
 
-export async function readOwnerMemoryFacts(owner: HomeOwner, abortSignal = new AbortController().signal): Promise<string[]> {
+export async function readOwnerMemoryFacts(owner: HomeOwner, signal?: AbortSignal): Promise<string[]> {
   const slot = "owner";
   const namespace = ownerMemoryNamespace({ appRoot: process.cwd(), node: "__root__", slot }, env.deployment);
   if (!namespace) return [];
@@ -59,16 +60,32 @@ export async function readOwnerMemoryFacts(owner: HomeOwner, abortSignal = new A
   const scope = ownerMemoryScope({ session });
   if (!Array.isArray(scope)) return [];
 
-  const recalled = await provider.recall["turn.started"]({
-    session,
-    turn: { ...session.turn, input: [] },
-    operationId: "call-start",
-    abortSignal,
-    messages: [],
-    memory: { slot, scope: { namespace, value: scope, key: ownerMemoryKey(namespace, scope) } },
-    async getSandbox() { throw new Error("No sandbox at call start"); },
+  const deadline = new AbortController();
+  const abortSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(null);
+      deadline.abort();
+    }, callMemoryTimeoutMs);
   });
-  return recalled?.messages.flatMap(({ content }) =>
-    Array.from(content.matchAll(/^\d+: (.+)$/gmu), ([, fact]) => fact!),
-  ) ?? [];
+  try {
+    const recalled = await Promise.race([
+      timeout,
+      provider.recall["turn.started"]({
+        session,
+        turn: { ...session.turn, input: [] },
+        operationId: "call-start",
+        abortSignal,
+        messages: [],
+        memory: { slot, scope: { namespace, value: scope, key: ownerMemoryKey(namespace, scope) } },
+        async getSandbox() { throw new Error("No sandbox at call start"); },
+      }),
+    ]);
+    return recalled?.messages.flatMap(({ content }) =>
+      Array.from(content.matchAll(/^\d+: (.+)$/gmu), ([, fact]) => fact!),
+    ) ?? [];
+  } finally {
+    clearTimeout(timer);
+  }
 }
