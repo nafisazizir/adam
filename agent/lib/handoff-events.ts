@@ -4,7 +4,7 @@ import type { RouteHandlerArgs } from "eve/channels";
 import { z } from "zod";
 
 import { blobClaimStore } from "#lib/claim-store.js";
-import { claimOnce, releaseDay } from "#lib/daily-claim.js";
+import { claimOnce, type ClaimStore, releaseDay } from "#lib/daily-claim.js";
 import { homeDelivery } from "#lib/delivery.js";
 import { ownerAuth } from "#lib/owner.js";
 import { parseJson } from "#lib/qstash.js";
@@ -21,6 +21,7 @@ export interface HandoffEvent {
   readonly stage: "transferring" | "voicemail" | "failed" | "ended";
   readonly number?: string | null;
   readonly summary?: string | null;
+  readonly hasFinalRecap?: true;
 }
 
 const elevenProgress = z.object({ agent_id: id, conversation_id: id, called_number: nullableString });
@@ -108,10 +109,12 @@ export function parseVapiHandoffEvent(body: unknown): HandoffEvent | null {
   const failureSummary = vapiFailureSummaries.get(reason);
   const failed = failureSummary !== undefined || /error|failed|never-connected/u.test(reason);
   if (type !== "end-of-call-report" && !(status === "ended" && (voicemail || failed))) return null;
+  const recap = type === "end-of-call-report" ? analysis?.summary?.trim() : undefined;
   return {
     ...base,
     stage: voicemail ? "voicemail" : failed ? "failed" : "ended",
-    summary: analysis?.summary ?? failureSummary ?? null,
+    summary: recap || failureSummary || null,
+    ...(recap && { hasFinalRecap: true }),
   };
 }
 
@@ -133,13 +136,22 @@ export function handoffUpdateMessage(event: HandoffEvent) {
   ].join("\n");
 }
 
+export async function claimHandoffEvent(store: ClaimStore, event: HandoffEvent) {
+  const key = (phase: string) => {
+    const hash = createHash("sha256").update(JSON.stringify([event.provider, event.id, phase])).digest("hex");
+    return `handoff-${hash}`;
+  };
+  if (event.stage === "transferring") return claimOnce(store, key("transfer"));
+  if (event.hasFinalRecap) return claimOnce(store, key("recap"));
+  if (event.provider === "vapi" && (await store.read(key("recap")))?.day === "once") return null;
+  return claimOnce(store, key("terminal"));
+}
+
 export async function deliverHandoffEvent(event: HandoffEvent | null, { to }: Pick<RouteHandlerArgs, "to">) {
   if (!event) return Response.json({ ok: true, ignored: true });
   const home = await homeDelivery();
   if (!home) return Response.json({ ok: true, ignored: true });
-  const phase = event.stage === "transferring" ? "transfer" : "terminal";
-  const key = createHash("sha256").update(JSON.stringify([event.provider, event.id, phase])).digest("hex");
-  const claim = await claimOnce(blobClaimStore, `handoff-${key}`);
+  const claim = await claimHandoffEvent(blobClaimStore, event);
   if (!claim) return Response.json({ ok: true, ignored: true });
   try {
     await home.channel.deliver({

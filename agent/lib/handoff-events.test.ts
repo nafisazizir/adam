@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { ClaimStore, StoredClaim } from "#lib/daily-claim.js";
 import {
+  claimHandoffEvent,
   handoffUpdateMessage,
   isElevenLabsHandoffEvent,
   parseElevenLabsHandoffEnd,
@@ -62,7 +64,7 @@ test("Vapi ignores ringing and the IVR answer and maps forwarding and terminal o
   assert.equal(parseVapiHandoffEvent(status("ended", "assistant-forwarded-call")), null);
   assert.deepEqual(parseVapiHandoffEvent({
     message: { type: "end-of-call-report", call, endedReason: "assistant-forwarded-call", analysis: { summary: "Reached billing." } },
-  }), { provider: "vapi", id: "call-1", stage: "ended", number: "+12025550121", summary: "Reached billing." });
+  }), { provider: "vapi", id: "call-1", stage: "ended", number: "+12025550121", summary: "Reached billing.", hasFinalRecap: true });
 });
 
 test("only trusted milestone metadata surrounds the untrusted provider summary", () => {
@@ -90,5 +92,37 @@ test("Vapi reports a busy or unanswered transfer as a failed handoff", () => {
     assert.equal(report?.stage, "failed", endedReason);
     assert.equal(report?.summary, summary, endedReason);
     assert.deepEqual(status, report);
+  }
+});
+
+test("Vapi claims one real recap even after a terminal status, and drops a late status after the recap", async () => {
+  for (const endedReason of ["voicemail", "call.forwarding.operator-busy"]) {
+    const call = { id: "call-1", type: "outboundPhoneCall", endedReason };
+    const early = parseVapiHandoffEvent({ message: { type: "status-update", status: "ended", call } });
+    const empty = parseVapiHandoffEvent({ message: { type: "end-of-call-report", call, analysis: { summary: " " } } });
+    const recap = parseVapiHandoffEvent({
+      message: { type: "end-of-call-report", call, analysis: { summary: "Reached the reservations desk." } },
+    });
+    assert.ok(early && empty && recap);
+
+    const stored = new Map<string, StoredClaim>();
+    const store: ClaimStore = {
+      read: async (key) => stored.get(key) ?? null,
+      async write(key, day) {
+        stored.set(key, { day, etag: key });
+        return { etag: key };
+      },
+      async remove(key) {
+        stored.delete(key);
+      },
+    };
+    assert.ok(await claimHandoffEvent(store, early));
+    assert.equal(await claimHandoffEvent(store, empty), null);
+    assert.ok(await claimHandoffEvent(store, recap));
+    assert.equal(await claimHandoffEvent(store, recap), null);
+
+    stored.clear();
+    assert.ok(await claimHandoffEvent(store, recap));
+    assert.equal(await claimHandoffEvent(store, early), null);
   }
 });
