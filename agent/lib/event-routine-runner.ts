@@ -87,7 +87,9 @@ export function eventRoutineRunner(deps: EventRoutineDeps) {
         "event" in routine.schedule && routine.schedule.event === "mail" &&
         matchesMailSender(routine.schedule.senders, email.from);
       async function grouped(arrivals: readonly EmailSummary[]) {
-        const newest = [...arrivals].sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
+        const newest = [...arrivals].sort(
+          (a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0) || a.id.localeCompare(b.id),
+        );
         return (await routines()).map((routine) => ({
           routine,
           events: newest.filter((email) => matches(routine, email)).slice(0, maxEmailsPerTrigger),

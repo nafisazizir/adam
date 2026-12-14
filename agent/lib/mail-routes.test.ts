@@ -324,3 +324,28 @@ test("a busy sender's batch does not crowd out a different mail routine", async 
   assert.doesNotMatch(messages[0]!, /id="mia-0"/u);
   assert.match(messages[0]!, /id="mike-older"/u);
 });
+
+test("overlapping mail routines keep the same selections across a timestamp tie", async () => {
+  const cache = memoryCache();
+  const routines = memoryDocumentStore<RoutinesDocument>();
+  const now = new Date();
+  const timeZone = "Australia/Brisbane";
+  for (const senders of [["mia@example.com"], ["mia@example.com", "mike@example.com"]]) {
+    await addRoutine(routines, {
+      name: senders.join(", "), instruction: "Summarize matching mail.", schedule: { event: "mail", senders },
+    }, { now, timeZone });
+  }
+  const baseMail = (await inbox().summaries(["a"]))[0]!;
+  const arrivals = [
+    { ...baseMail, id: "a-mike", from: "mike@example.com", date: now },
+    ...Array.from({ length: 10 }, (_, index) => ({ ...baseMail, id: `z-mia-${index}`, date: now })),
+  ];
+  const runner = eventRoutineRunner({ store: routines, cache, timeZone, timeContext: () => "time", formatDateTime: (d) => d.toISOString() });
+  const messages: string[] = [];
+  const mail = runner.mail({ owner, deliver: async (message) => void messages.push(message) }, now, "me@gmail.example");
+  const claimed = await mail.select(arrivals);
+  assert.equal(claimed.length, 11);
+  await mail.deliver(claimed);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0]!, /id="a-mike"/u);
+});
