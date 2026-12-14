@@ -6,7 +6,6 @@ import { CodingAgentError, type CodingSession, type CreateCodingSession } from "
 import {
   archiveCodingSession,
   codingAgent,
-  codingProviderDefault,
   codingProviderFor,
   createCodingSession,
   getCodingSession,
@@ -89,13 +88,25 @@ const devinInput: CreateCodingSession = {
   idempotencyKey: "turn/1",
 };
 
-test("the default provider prefers devin unless cursor is the only one configured", () => {
-  assert.equal(codingProviderDefault(undefined, ["devin", "cursor"]), "devin");
-  assert.equal(codingProviderDefault(undefined, ["devin"]), "devin");
-  assert.equal(codingProviderDefault(undefined, []), "devin");
-  assert.equal(codingProviderDefault(undefined, ["cursor"]), "cursor");
-  assert.equal(codingProviderDefault("cursor", ["devin"]), "cursor");
-  assert.equal(codingAgent().name, "devin");
+test("the default provider is devin regardless of which credentials are configured", (t) => {
+  const { CODING_AGENT_PROVIDER, DEVIN_API_KEY, DEVIN_ORG_ID, CURSOR_API_KEY } = env;
+  t.after(() => {
+    Object.assign(env, { CODING_AGENT_PROVIDER, DEVIN_API_KEY, DEVIN_ORG_ID, CURSOR_API_KEY });
+  });
+
+  env.CODING_AGENT_PROVIDER = undefined;
+  for (const [devin, cursor] of [[true, true], [true, false], [false, false], [false, true]]) {
+    env.DEVIN_API_KEY = devin ? "test-devin-key" : undefined;
+    env.DEVIN_ORG_ID = devin ? "org-test" : undefined;
+    env.CURSOR_API_KEY = cursor ? "test-cursor-key" : undefined;
+    assert.equal(codingAgent().name, "devin", `Devin credentials: ${devin}; Cursor credentials: ${cursor}`);
+  }
+
+  env.CODING_AGENT_PROVIDER = "cursor";
+  env.DEVIN_API_KEY = "test-devin-key";
+  env.DEVIN_ORG_ID = "org-test";
+  env.CURSOR_API_KEY = undefined;
+  assert.equal(codingAgent().name, "cursor");
 });
 
 test("a session id routes to its provider, and an explicit provider wins", () => {

@@ -28,20 +28,8 @@ export function configuredCodingProviders(): CodingProviderName[] {
   return codingProviderNames.filter((name) => isCodingProviderConfigured(name));
 }
 
-// An explicit choice wins. Otherwise Devin stays the default, including when both vendors are
-// configured and when neither is (so the error is still Devin's). Cursor is the default only when
-// it is the one vendor with credentials.
-export function codingProviderDefault(
-  selected: CodingProviderName | undefined,
-  configured: readonly CodingProviderName[],
-): CodingProviderName {
-  if (selected) return selected;
-  if (!configured.includes("devin") && configured.includes("cursor")) return "cursor";
-  return "devin";
-}
-
 export function defaultCodingProvider(): CodingProviderName {
-  return codingProviderDefault(env.CODING_AGENT_PROVIDER, configuredCodingProviders());
+  return env.CODING_AGENT_PROVIDER ?? "devin";
 }
 
 export function codingAgent(name: CodingProviderName = defaultCodingProvider()): CodingAgentProvider {

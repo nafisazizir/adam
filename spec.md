@@ -315,10 +315,10 @@ stub the route).
   is the shared `CodingAgentProvider` (create, get, list, repos, messages, follow-up, stop) and the
   session types. `lib/coding-agents.ts` is the registry: `codingAgent("devin" | "cursor")` and the
   functions the tools call. The provider is the per-call argument, else `CODING_AGENT_PROVIDER`, else
-  Devin when Devin is configured or when neither vendor is, else Cursor when it is the only one
-  configured. A session id starting with `bc-` is Cursor's and every other id is Devin's; an explicit
-  provider wins, which is how a watch published before this field existed still polls Devin. The watch
-  tick stores the provider. Adding a third provider is one module plus a name in the registry.
+  Devin regardless of which credentials are configured. A session id starting with `bc-` is Cursor's
+  and every other id is Devin's; an explicit provider wins. A watch published before this field
+  existed still polls Devin. The watch tick stores the provider. Adding a third provider is one
+  module plus a name in the registry.
   `lib/coding-sessions.ts` owns the brief wrapper (open a PR, never merge, ask one short question when
   blocked, list manual steps such as env vars) and the single `codingSessionState` vocabulary
   (`working`, `needs_input`, `finished`, `asleep`, `stopped`, …) derived from `status` and
@@ -1256,7 +1256,7 @@ STRAVA_WEBHOOK_SUBSCRIPTION_ID=...  # optional; unset fails closed and ignores e
 HEVY_WEBHOOK_SECRET=...             # Hevy Authorization header
 NOTION_PLANS_DATA_SOURCE_ID=...     # coach's training plan data source
 NOTION_WORKOUTS_DATA_SOURCE_ID=...  # coach's workout analyses data source
-CODING_AGENT_PROVIDER=...          # optional; devin or cursor. Unset keeps Devin unless only Cursor is configured
+CODING_AGENT_PROVIDER=...          # optional; devin (default) or cursor
 DEVIN_API_KEY=...                   # optional; Devin v3 key (cog_…), service user or personal access token
 DEVIN_ORG_ID=...                    # optional; org-… from Devin Settings → Devin API
 DEVIN_MAX_ACU_LIMIT=...             # optional; per-session spend cap in ACUs
@@ -1306,8 +1306,8 @@ GOOGLE_PUSH_SERVICE_ACCOUNT=...     # optional; the push subscription's service 
 - The coach is billed per token through AI Gateway.
 - Refresh and verify the vendored coaching skill with `pnpm sync:riz-mcp-skill --from …` and
   `pnpm sync:riz-mcp-skill --check`.
-- Coding sessions use `CODING_AGENT_PROVIDER` (`devin` or `cursor`). Unset keeps Devin when Devin
-  is configured, and uses Cursor only when Cursor is the one configured vendor. Devin needs
+- Coding sessions use `CODING_AGENT_PROVIDER` (`devin` by default). To use Cursor by default, set
+  `CODING_AGENT_PROVIDER=cursor`, even if only Cursor credentials are configured. Devin needs
   `DEVIN_API_KEY` and `DEVIN_ORG_ID`. A service user needs permission to
   use, view and manage org sessions (`UseDevinSessions`, `ViewOrgSessions`, `ManageOrgSessions`);
   a personal access token acts as the owner and has them already. Without both, Adam still boots
