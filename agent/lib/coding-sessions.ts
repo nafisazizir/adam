@@ -47,18 +47,22 @@ export function codingSessionState(session: CodingSession): CodingSessionState {
   }
 }
 
-export function codingBrief(brief: string, repos: readonly string[]): string {
+export function codingBrief(brief: string, repos: readonly string[], { repair = false } = {}): string {
   return [
     brief.trim(),
     "",
     "---",
-    "You were started by Adam, the owner's personal agent, on the owner's behalf. The brief above is Adam's account of what the owner asked for in chat.",
-    repos.length
+    repair
+      ? "Adam started this unattended repair. Work only in the named repository; never merge, deploy, change production settings, or ask the owner for input."
+      : "You were started by Adam, the owner's personal agent, on the owner's behalf. The brief above is Adam's account of what the owner asked for in chat.",
+    repair
+      ? `Only repository: ${repos.join(", ")}.`
+      : repos.length
       ? `Start with ${repos.join(", ")}, and bring in any other repository the work needs.`
       : "Work out which repositories this needs from the brief.",
-    env.selfRepo ? `Adam's own code lives in ${env.selfRepo}.` : null,
+    !repair && env.selfRepo ? `Adam's own code lives in ${env.selfRepo}.` : null,
     "- Open a pull request with your change, one per repository you change. Do not merge them; the owner reviews and decides.",
-    "- If you need a decision only the owner can make, ask one clear question and wait. It is relayed to them by text message, so keep it short and self-contained.",
+    repair ? null : "- If you need a decision only the owner can make, ask one clear question and wait. It is relayed to them by text message, so keep it short and self-contained.",
     "- When you finish, end with a short summary: what changed, how you verified it, and anything the owner must do by hand, such as environment variables to set or settings to change.",
   ]
     .filter((line) => line !== null)
@@ -92,6 +96,7 @@ export const watchTickSchema = z.object({
   notified: z.string().nullable(),
   failures: z.number().int().nonnegative(),
   slot: z.number().int().nonnegative(),
+  repair: z.literal(true).optional(),
 });
 
 export type WatchTick = z.infer<typeof watchTickSchema>;
@@ -109,6 +114,7 @@ export const codingUpdateSchema = z.object({
   pullRequests: z.array(z.object({ url: z.string(), state: z.string().nullable() })),
   branches: z.array(z.object({ repo: z.string(), branch: z.string() })).optional(),
   latestMessage: z.string().nullable(),
+  repair: z.literal(true).optional(),
 });
 
 export type CodingUpdate = z.infer<typeof codingUpdateSchema>;
@@ -163,10 +169,10 @@ export async function watchCodingSession(
 }
 
 // The session already exists by now, so a failure to watch it must not read as a failed tool call.
-export async function tryWatchCodingSession(session: CodingSession): Promise<boolean> {
+export async function tryWatchCodingSession(session: CodingSession, options: Pick<WatchTick, "repair"> = {}): Promise<boolean> {
   try {
     await watchCodingSession(
-      { sessionId: session.id, provider: session.provider, notified: null, failures: 0, slot: 0 },
+      { sessionId: session.id, provider: session.provider, notified: null, failures: 0, slot: 0, ...options },
       session,
     );
     return true;
@@ -213,9 +219,11 @@ export function codingUpdateFor(
   session: CodingSession,
   messages: readonly CodingSessionMessage[],
   now: number = Date.now(),
+  repair?: true,
 ): { update: CodingUpdate; key: string } | null {
   const state = codingSessionState(session);
   if (!isNotable(state) || awaitingAgent(messages, now)) return null;
+  if (repair && (state !== "finished" || !session.pullRequests.length)) return null;
 
   const latest = [...messages].reverse().find((message) => message.from === "agent");
   return {
@@ -228,6 +236,7 @@ export function codingUpdateFor(
       pullRequests: [...session.pullRequests],
       branches: [...session.branches],
       latestMessage: latest ? stripUpdateTags(latest.text).slice(0, maxRelayedMessageChars) : null,
+      ...(repair ? { repair } : {}),
     },
     key: deduplicationId("coding-notify", session.id, state, messages.at(-1)?.id ?? "no-message"),
   };
@@ -255,7 +264,9 @@ export function codingUpdateMessage(update: CodingUpdate): string {
     currentTimeContext(),
     "",
     "<coding_session_update>",
-    `A coding session you started has news. ${stateLines[update.state]}`,
+    update.repair
+      ? "Your automatic self-repair finished and opened a PR for review. It is not deployed."
+      : `A coding session you started has news. ${stateLines[update.state]}`,
     `Session: ${update.title ?? "untitled"} (id ${update.sessionId})`,
     `Link: ${update.url}`,
     ...(update.state === "halted" || update.state === "failed"

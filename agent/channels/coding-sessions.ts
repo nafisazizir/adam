@@ -22,7 +22,7 @@ async function checkSession(tick: WatchTick) {
     listCodingSessionMessages(tick.sessionId, tick.provider),
   ]);
 
-  const found = codingUpdateFor(session, messages);
+  const found = codingUpdateFor(session, messages, Date.now(), tick.repair);
   let notified = tick.notified;
   if (found && found.key !== tick.notified) {
     try {

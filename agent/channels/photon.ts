@@ -1,4 +1,5 @@
-import { photonIMessageChannel } from "eve/channels/photon";
+import { waitUntil } from "@vercel/functions";
+import { photonIMessageChannel, type PhotonIMessageChannelConfig } from "eve/channels/photon";
 
 import { releaseAssets } from "#lib/assets.js";
 import { env } from "#lib/env.js";
@@ -18,6 +19,7 @@ import {
   ownerRecordLookup,
   type SenderAdmission,
 } from "#lib/owner.js";
+import { dispatchRepair, localRepairFault } from "#lib/self-repair.js";
 import { currentTimeContext } from "#lib/time.js";
 
 export const photonAdapterName = "imessage";
@@ -64,6 +66,91 @@ function firstNonEmptyLine(message: string): string | null {
   return null;
 }
 
+type PhotonEvents = NonNullable<PhotonIMessageChannelConfig["events"]>;
+
+export function photonRepairHooks(
+  dispatch: typeof dispatchRepair = dispatchRepair,
+  background: typeof waitUntil = waitUntil,
+): Required<Pick<PhotonEvents, "action.result" | "turn.failed" | "message.completed">> {
+  function report(candidate: unknown): void {
+    const pending = Promise.resolve().then(() => dispatch(candidate)).catch(() => {
+      console.warn("[self-repair] background dispatch failed");
+    });
+    try {
+      background(pending);
+    } catch {
+      console.warn("[self-repair] could not register background dispatch");
+    }
+  }
+
+  return {
+    "action.result"(event, _channel, ctx) {
+      if (ctx.session.auth.current?.authenticator !== photonAuthenticator ||
+        event.status !== "failed" || event.result.kind !== "tool-result" || !event.error) return;
+      const fault = localRepairFault(event.error);
+      if (fault) report({ source: "tool", tool: event.result.toolName, fault });
+    },
+    async "turn.failed"(event, channel, ctx) {
+      if (ctx.session.auth.current?.authenticator === photonAuthenticator) {
+        const fault = localRepairFault(event);
+        if (fault) report({ source: "turn", fault });
+      }
+      if (!event.terminal && channel.thread) {
+        await channel.thread.post("I hit an error while handling your request.\n\nPlease try again, rephrase, or reach out if it keeps failing.");
+      }
+    },
+    // Replaces the default text-only post so image links become real iMessage
+    // attachments and a reply lands as a few bubbles. Streaming is off for this
+    // channel, so a turn is delivered once here.
+    async "message.completed"(event, channel, ctx) {
+      if (event.finishReason === "tool-calls") {
+        channel.state.pendingToolCallMessage = event.message
+          ? firstNonEmptyLine(event.message)
+          : null;
+        return;
+      }
+
+      channel.state.pendingToolCallMessage = null;
+      if (!event.message || !channel.thread) return;
+
+      let posted = 0;
+      try {
+        for (const bubble of splitBubbles(event.message)) {
+          const { text, files, sources } = await renderOutbound(bubble);
+          const voiceNotes = files.filter((file) => file.mimeType.startsWith("audio/"));
+          const attachments = files.filter((file) => !file.mimeType.startsWith("audio/"));
+          if (text.length === 0 && attachments.length === 0 && voiceNotes.length === 0) continue;
+
+          if (text.length > 0 || attachments.length > 0) {
+            if (posted > 0) await pause(BUBBLE_GAP_MS);
+            await channel.thread.post({ markdown: text, files: attachments });
+            posted += 1;
+          }
+
+          const adapter = channel.bot.getAdapter(photonAdapterName);
+          for (const voiceNote of voiceNotes) {
+            if (posted > 0) await pause(BUBBLE_GAP_MS);
+            await adapter.sendVoice(channel.thread.id, voiceNote.data, {
+              mimeType: voiceNote.mimeType,
+              name: voiceNote.filename,
+            });
+            posted += 1;
+          }
+
+          // iMessage holds its own copy now, so nothing we generated stays hosted.
+          await releaseAssets(sources).catch(() => {});
+        }
+      } catch (error) {
+        if (ctx.session.auth.current?.authenticator === photonAuthenticator && error instanceof Error) {
+          const fault = localRepairFault(error);
+          if (fault) report({ source: "delivery", fault });
+        }
+        throw error;
+      }
+    },
+  };
+}
+
 export default withInboundMediaNormalization(photonIMessageChannel({
   credentials: () => ({
     projectId: env.IMESSAGE_PROJECT_ID,
@@ -71,6 +158,7 @@ export default withInboundMediaNormalization(photonIMessageChannel({
   }),
   webhookSecret: env.IMESSAGE_WEBHOOK_SECRET,
   events: {
+    ...photonRepairHooks(),
     // Sign-in only starts in the owner's direct chat (`signInFromOwnerDirectChat`); this re-checks
     // the thread before posting the link, since in a group anyone could follow it and connect their
     // own account in the owner's name. Asks the adapter because a rebuilt thread never claims a DM.
@@ -92,47 +180,6 @@ export default withInboundMediaNormalization(photonIMessageChannel({
         instructions,
       ].filter(Boolean);
       await channel.thread.post({ markdown: lines.join("\n\n") });
-    },
-    // Replaces the default text-only post so image links become real iMessage
-    // attachments and a reply lands as a few bubbles. Streaming is off for this
-    // channel, so a turn is delivered once here.
-    async "message.completed"(event, channel) {
-      if (event.finishReason === "tool-calls") {
-        channel.state.pendingToolCallMessage = event.message
-          ? firstNonEmptyLine(event.message)
-          : null;
-        return;
-      }
-
-      channel.state.pendingToolCallMessage = null;
-      if (!event.message || !channel.thread) return;
-
-      let posted = 0;
-      for (const bubble of splitBubbles(event.message)) {
-        const { text, files, sources } = await renderOutbound(bubble);
-        const voiceNotes = files.filter((file) => file.mimeType.startsWith("audio/"));
-        const attachments = files.filter((file) => !file.mimeType.startsWith("audio/"));
-        if (text.length === 0 && attachments.length === 0 && voiceNotes.length === 0) continue;
-
-        if (text.length > 0 || attachments.length > 0) {
-          if (posted > 0) await pause(BUBBLE_GAP_MS);
-          await channel.thread.post({ markdown: text, files: attachments });
-          posted += 1;
-        }
-
-        const adapter = channel.bot.getAdapter(photonAdapterName);
-        for (const voiceNote of voiceNotes) {
-          if (posted > 0) await pause(BUBBLE_GAP_MS);
-          await adapter.sendVoice(channel.thread.id, voiceNote.data, {
-            mimeType: voiceNote.mimeType,
-            name: voiceNote.filename,
-          });
-          posted += 1;
-        }
-
-        // iMessage holds its own copy now, so nothing we generated stays hosted.
-        await releaseAssets(sources).catch(() => {});
-      }
     },
   },
   async onMessage(ctx, message) {

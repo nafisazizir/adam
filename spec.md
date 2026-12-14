@@ -349,6 +349,14 @@ stub the route).
   `model`, so Cursor uses the caller's default; `start_coding_session` can pass a model id when Adam
   chooses one. The API is a public beta; this client follows the
   published v1 docs and was not run against the live API. Cursor has no outbound webhooks yet.
+- **Self-repair** (`agent/lib/self-repair.ts`): Photon observes local runtime faults in owner-chat
+  turns, known tools, and final reply delivery; validation, authorization, configuration and
+  transient upstream failures are not repair signals. `repair_self` also accepts fixed symptom
+  categories in the owner's direct chat. One conditional Blob claim deduplicates a fingerprint
+  for 24 hours and limits all automatic repairs to one per hour. Only fixed diagnostic fields
+  reach the configured coding agent, scoped to a PR in `nafisazizir/adam`, never a merge or
+  deploy. No approval or kickoff; the existing watch notifies the owner only when a finished
+  repair has a PR. Background update turns do not trigger repairs.
 - **Coding session updates** (`agent/channels/coding-sessions.ts`): neither Devin nor Cursor sends
   outbound webhooks yet, so Adam polls. Starting or messaging a session publishes a QStash watch tick to
   `/eve/v1/coding-sessions/watch`; each tick reads the session and its messages and publishes the
