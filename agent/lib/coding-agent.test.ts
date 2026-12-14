@@ -16,6 +16,7 @@ import { cursorAgentId, createCursorCodingAgent } from "#lib/cursor.js";
 import { DevinApiError, createDevinCodingAgent } from "#lib/devin.js";
 import { env } from "#lib/env.js";
 import { finishedUpdate } from "#evals/coding/updates.js";
+import getCodingSessionTool from "#tools/get_coding_session.js";
 
 interface Hit {
   readonly method: string;
@@ -676,4 +677,72 @@ test("a watch tick from before providers existed still parses", () => {
     watchTickSchema.safeParse({ sessionId: "x", provider: "other", notified: null, failures: 0, slot: 0 }).success,
     false,
   );
+});
+
+type GetCodingSessionResult = {
+  id: string;
+  state: string;
+  url: string;
+  pullRequests: readonly { url: string; state: string | null }[];
+  recentMessages: readonly { from: string; text: string; at: string }[] | null;
+  messagesUnavailable?: boolean;
+  messagesUnavailableReason?: string;
+};
+
+async function runGetCodingSession(input: { sessionId: string; provider?: "devin" | "cursor" }) {
+  const tool = getCodingSessionTool as unknown as {
+    execute: (input: { sessionId: string; provider?: "devin" | "cursor" }, ctx: never) => Promise<GetCodingSessionResult>;
+  };
+  return tool.execute(input, {} as never);
+}
+
+test("get_coding_session keeps status and pull requests when transcript fetch fails", async () => {
+  const seen = recordedFetch((hit) => {
+    if (hit.path.endsWith("/messages")) return { status: 503, json: { error: "transcript down" } };
+    return { json: devinSession() };
+  });
+  globalThis.fetch = seen.fetchImpl;
+
+  const result = await runGetCodingSession({ sessionId: "devin-1" });
+  assert.equal(result.id, "devin-1");
+  assert.equal(result.state, "finished");
+  assert.equal(result.url, "https://app.devin.ai/sessions/devin-1");
+  assert.deepEqual(result.pullRequests, [{ url: "https://github.com/acme/app/pull/4", state: "open" }]);
+  assert.equal(result.recentMessages, null);
+  assert.equal(result.messagesUnavailable, true);
+  assert.match(result.messagesUnavailableReason ?? "", /503/);
+});
+
+test("get_coding_session returns recent messages when both succeed and rejects when status fails", async () => {
+  const ok = recordedFetch((hit) => {
+    if (hit.path.endsWith("/messages")) {
+      return {
+        json: page([
+          { event_id: "e1", source: "devin", message: "Opened the PR.", created_at: 1_700_000_050 },
+          { event_id: "e2", source: "user", message: "Thanks!", created_at: 1_700_000_060 },
+        ]),
+      };
+    }
+    return { json: devinSession() };
+  });
+  globalThis.fetch = ok.fetchImpl;
+
+  const result = await runGetCodingSession({ sessionId: "devin-1" });
+  assert.equal(result.state, "finished");
+  assert.equal(result.messagesUnavailable, undefined);
+  assert.deepEqual(
+    result.recentMessages?.map((message) => [message.from, message.text]),
+    [
+      ["coding agent", "Opened the PR."],
+      ["you or the user", "Thanks!"],
+    ],
+  );
+
+  const missing = recordedFetch((hit) => {
+    if (hit.path.endsWith("/messages")) return { json: page([]) };
+    return { status: 404, json: { error: "missing" } };
+  });
+  globalThis.fetch = missing.fetchImpl;
+
+  await assert.rejects(runGetCodingSession({ sessionId: "devin-missing" }), /404/);
 });
