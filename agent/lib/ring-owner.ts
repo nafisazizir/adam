@@ -27,7 +27,7 @@ export interface RingOwnerDeps<Line = OutboundLine> {
   readonly line: Line | null;
   readonly owner: () => Promise<KnownOwner>;
   readonly budget: ClaimStore;
-  readonly place: (line: Line, call: OutboundCall) => Promise<PlacedCall>;
+  readonly place: (line: Line, call: OutboundCall, owner: KnownOwner) => Promise<PlacedCall>;
   readonly now?: () => number;
 }
 
@@ -87,7 +87,8 @@ export async function ringOwner<Line>(reason: string, deps: RingOwnerDeps<Line>,
 async function ringWithinBudget<Line>(reason: string, deps: RingOwnerDeps<Line>): Promise<RingOutcome> {
   if (!deps.line) return { rung: false, error: notConfigured };
 
-  const toNumber = ownerPhoneNumber(await deps.owner());
+  const owner = await deps.owner();
+  const toNumber = ownerPhoneNumber(owner);
   if (!toNumber) return { rung: false, error: `${noOwnerNumber} Text them instead.` };
 
   const now = deps.now?.() ?? Date.now();
@@ -105,7 +106,7 @@ async function ringWithinBudget<Line>(reason: string, deps: RingOwnerDeps<Line>)
 
   try {
     const briefing = outboundCallBriefing(formatUserDateTime(new Date(now)), reason);
-    const placed = await deps.place(deps.line, { toNumber, briefing });
+    const placed = await deps.place(deps.line, { toNumber, briefing }, owner);
     console.log(`[ring-owner] ringing the owner, conversation ${placed.conversationId ?? "unknown"}`);
     return { rung: true, conversationId: placed.conversationId };
   } catch (error) {
