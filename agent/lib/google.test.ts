@@ -688,6 +688,46 @@ test("events merge across calendars earliest first, and a failing shared calenda
   assert.match(found.errors[0]?.error ?? "", /calendar "Broken" was skipped/u);
 });
 
+test("events include selected calendars discovered on later CalendarList pages", async () => {
+  const { connect } = fakeConnect({ personal: "token" });
+  const nextPageToken = "second+/=";
+  const { impl, calls } = fakeFetch(
+    (url) => {
+      if (!url.pathname.endsWith("/calendarList")) return undefined;
+      const token = url.searchParams.get("pageToken");
+      if (token === null) {
+        return Response.json({ items: [{ id: "me", primary: true }], nextPageToken });
+      }
+      if (token === nextPageToken) {
+        return Response.json({ items: [{ id: "team", selected: true }] });
+      }
+      return undefined;
+    },
+    (url) => {
+      const match = /\/calendars\/(me|team)\/events$/u.exec(url.pathname);
+      if (!match?.[1]) return undefined;
+      const hour = match[1] === "me" ? "09" : "10";
+      return Response.json({
+        items: [{
+          id: `event-${match[1]}`,
+          start: { dateTime: `2026-10-18T${hour}:00:00+10:00` },
+          end: { dateTime: `2026-10-18T${hour}:30:00+10:00` },
+        }],
+      });
+    },
+  );
+
+  const range = { from: new Date("2026-10-18T00:00:00+10:00"), to: new Date("2026-10-19T00:00:00+10:00") };
+  const found = await workspace(personal, connect, impl).listEvents(owner, range, { primaryOnly: false, max: 10 });
+  assert.deepEqual(found.results.map((event) => event.calendarId), ["me", "team"]);
+  assert.deepEqual(
+    calls.filter(({ url }) => url.pathname.endsWith("/calendarList")).map(({ url }) => url.searchParams.get("pageToken")),
+    [null, nextPageToken],
+  );
+  assert.deepEqual(found.errors, []);
+  assert.equal(found.truncated, false);
+});
+
 test("events follow page tokens and flag what the bound cut off", async () => {
   const { connect } = fakeConnect({ personal: "token" });
   const pages: string[] = [];

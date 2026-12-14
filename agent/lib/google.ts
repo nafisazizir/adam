@@ -352,6 +352,7 @@ const calendarListSchema = z.object({
       }),
     )
     .default([]),
+  nextPageToken: z.string().optional(),
 });
 
 const eventTimeSchema = z.object({ date: z.string().optional(), dateTime: z.string().optional() });
@@ -1112,8 +1113,16 @@ export function googleWorkspace(deps: GoogleWorkspaceDeps) {
 
   async function calendarsOf(account: Account, primaryOnly: boolean) {
     if (primaryOnly) return [{ id: "primary", name: account.label, primary: true }];
-    const list = await googleCall(account, new URL(`${calendarBase}/users/me/calendarList`), calendarListSchema);
-    return list.items
+    const calendars: z.infer<typeof calendarListSchema>["items"] = [];
+    let pageToken: string | undefined;
+    do {
+      const url = new URL(`${calendarBase}/users/me/calendarList`);
+      if (pageToken) url.searchParams.set("pageToken", pageToken);
+      const list = await googleCall(account, url, calendarListSchema);
+      calendars.push(...list.items);
+      pageToken = list.nextPageToken;
+    } while (pageToken);
+    return calendars
       .filter((calendar) => calendar.primary || calendar.selected)
       .filter((calendar) => calendar.accessRole !== "freeBusyReader")
       .map((calendar) => ({
