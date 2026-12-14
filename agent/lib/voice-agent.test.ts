@@ -242,7 +242,7 @@ test("the ask_adam tool sends the secret header and binds the call's ids to syst
   assert.equal(api_schema.request_body_schema.properties.call_direction.dynamic_variable, "call_direction");
 });
 
-test("the agent takes its persona from the start webhook, needs signed urls, and leaves the voice alone unless set", () => {
+test("the agent takes its persona from the start webhook and needs signed urls", () => {
   const ids = { toolId: "tool_1", secretId: "sec_1", postCallWebhookId: "hook_1" };
   const config = voiceAgentConfig(settings, ids);
   assert.equal(config.conversation_config.agent.prompt.prompt, "{{call_briefing}}");
@@ -264,8 +264,20 @@ test("the agent takes its persona from the start webhook, needs signed urls, and
     post_call_webhook_id: "hook_1",
     events: ["transcript"],
   });
-  assert.ok(!("tts" in config.conversation_config));
+});
+
+test("the agent pins its TTS settings and only includes a voice ID when configured", () => {
+  const ids = { toolId: "tool_1", secretId: "sec_1", postCallWebhookId: "hook_1" };
+  const tts = {
+    model_id: "eleven_v4_turbo",
+    expressive_mode: true,
+    stability: 0.5,
+    similarity_boost: 0.8,
+    text_normalisation_type: "elevenlabs",
+  };
+  assert.deepEqual(voiceAgentConfig(settings, ids).conversation_config.tts, tts);
   assert.deepEqual(voiceAgentConfig({ ...settings, voiceId: "voice_1" }, ids).conversation_config.tts, {
+    ...tts,
     voice_id: "voice_1",
   });
 });
