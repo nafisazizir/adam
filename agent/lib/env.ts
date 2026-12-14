@@ -83,7 +83,6 @@ const schema = z.object({
     .min(1)
     .transform((value) => value.replace(/\/+$/, "")),
   RIZ_MCP_JWT_SECRET: z.string().min(1),
-  // Optional. Unset keeps Devin when Devin is configured (or when neither vendor is), and uses Cursor only when it is the one configured vendor.
   CODING_AGENT_PROVIDER: blankAsUnset(z.enum(["devin", "cursor"]).optional()),
   DEVIN_API_KEY: blankAsUnset(z.string().min(1).optional()),
   DEVIN_ORG_ID: blankAsUnset(z.string().min(1).optional()),
