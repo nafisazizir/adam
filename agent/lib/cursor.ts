@@ -18,6 +18,7 @@ const apiBase = "https://api.cursor.com/v1";
 const adamNamePrefix = "adam: ";
 const runPageSize = 100;
 const maxPages = 10;
+const latestRunConcurrency = 4;
 
 const activeRunStatuses: ReadonlySet<string> = new Set([
   "CREATING",
@@ -299,10 +300,16 @@ export function createCursorCodingAgent(options: CursorClientOptions = {}): Codi
         if (cursor) query.set("cursor", cursor);
         const result = await cursorRequest("/agents", listSchema(agentSchema), { query });
 
-        for (const item of result.items) {
-          if (!item.name?.startsWith(adamNamePrefix)) continue;
-          sessions.push(toSession(item, await loadRun(item.id, item.latestRunId)));
-          if (sessions.length >= limit) break;
+        const items = result.items
+          .filter((item) => item.name?.startsWith(adamNamePrefix))
+          .slice(0, Math.ceil(limit - sessions.length));
+
+        for (let offset = 0; offset < items.length; offset += latestRunConcurrency) {
+          const batch = items.slice(offset, offset + latestRunConcurrency);
+          const loaded = await Promise.all(batch.map(async (item) =>
+            toSession(item, await loadRun(item.id, item.latestRunId)),
+          ));
+          sessions.push(...loaded);
         }
 
         if (!result.nextCursor) break;
