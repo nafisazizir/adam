@@ -64,6 +64,9 @@ test("mail schedules require addresses and match only a single From mailbox", ()
   const senders = ["mia@example.com"];
   assert.equal(matchesMailSender(senders, "Mia <MIA@EXAMPLE.COM>"), true);
   assert.equal(matchesMailSender(senders, "mia@example.com"), true);
+  assert.equal(matchesMailSender(senders, "Example, Mia <mia@example.com>"), true);
+  assert.equal(matchesMailSender(senders, "Mia <mia@example.com> (work)"), true);
+  assert.equal(matchesMailSender(senders, "mia@example.com (Mia)"), true);
   assert.equal(matchesMailSender(senders, '"mia@example.com" <other@example.com>'), false);
   assert.equal(matchesMailSender(senders, "Other <other@example.com>, Mia <mia@example.com>"), false);
   assert.equal(matchesMailSender(senders, "mia@example.com.evil.test"), false);

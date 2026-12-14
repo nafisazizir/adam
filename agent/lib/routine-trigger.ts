@@ -15,8 +15,8 @@ export function describeRoutineTrigger(trigger: RoutineTrigger): string {
 }
 
 export function matchesMailSender(senders: readonly string[], from: string): boolean {
-  const header = from.trim();
-  const address = (header.match(/^(?:"(?:[^"\\\r\n]|\\.)*"|[^<>,;@\r\n"]*)\s*<([^<>]+)>$/u)?.[1] ?? header)
+  const header = from.trim().replace(/(?:\s*\((?:[^()\\\r\n]|\\[^\r\n])*\))+$/u, "").trim();
+  const address = (header.match(/^(?:"(?:[^"\\\r\n]|\\.)*"|[^<>;@\r\n"]*)\s*<([^<>]+)>$/u)?.[1] ?? header)
     .trim()
     .toLowerCase();
   return senders.some((sender) => sender.toLowerCase() === address);
