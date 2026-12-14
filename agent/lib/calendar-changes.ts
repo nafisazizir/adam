@@ -266,7 +266,7 @@ function attendeesLine(attendees: readonly string[]): string | null {
   return `Attendees: ${shown}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
-function changeEntry(change: CalendarChange, now: number): string {
+export function calendarChangeEntry(change: CalendarChange, now: number, enclosing: readonly string[] = []): string {
   const { event } = change;
   const content = untrusted(
     "calendar_content",
@@ -278,7 +278,7 @@ function changeEntry(change: CalendarChange, now: number): string {
       attendeesLine(event.attendees),
       change.kind === "declined" ? `Declined: ${change.declinedBy.join(", ")}` : null,
     ],
-    ["calendar_change"],
+    ["calendar_change", ...enclosing],
   );
   return [headline(change, now), content].join("\n");
 }
@@ -296,7 +296,7 @@ export function calendarChangeMessage(
     `<calendar_change account="${account}">`,
     "Events on the user's calendar changed because of someone else. Nobody asked for this message; decide whether any of it is worth a text.",
     "",
-    changes.map((change) => changeEntry(change, now)).join("\n\n"),
+    changes.map((change) => calendarChangeEntry(change, now)).join("\n\n"),
     "</calendar_change>",
     "",
     "Follow your calendar change rules: if a change here upsets the user's plans soon, text them in one short message; if nothing does, call the stay_silent tool.",

@@ -2,6 +2,7 @@ import { defineChannel, POST } from "eve/channels";
 
 import { homeDelivery } from "#lib/delivery.js";
 import { env, mailProcessPath, mailPushPath } from "#lib/env.js";
+import { eventRoutines } from "#lib/event-routine-runner.js";
 import { google, type GoogleOwner } from "#lib/google.js";
 import { mailPushHandler, mailRunHandler } from "#lib/mail-routes.js";
 import { blobMailboxStateStore } from "#lib/mailbox-state-store.js";
@@ -36,6 +37,7 @@ const push = mailPushHandler({
 });
 
 const processRun = mailRunHandler({
+  routines: eventRoutines,
   store: blobMailboxStateStore,
   cache: secretCache,
   timeContext: () => currentTimeContext(),
@@ -55,8 +57,8 @@ export default defineChannel({
         const { channel, target, owner } = home;
         return {
           owner,
-          async deliver(message, auth) {
-            await channel.deliver({ to, message, target, auth, turnPolicy: "queue" });
+          async deliver(message, auth, idempotencyKey) {
+            await channel.deliver({ to, message, target, auth, turnPolicy: "queue", ...(idempotencyKey && { idempotencyKey }) });
           },
         };
       }),

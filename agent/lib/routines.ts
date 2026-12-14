@@ -10,9 +10,11 @@ import {
   describeRecurrence,
   nextOccurrence,
   type Recurrence,
+  recurrenceSchema,
   runsPerDay,
   storedRecurrenceSchema,
 } from "#lib/recurrence.js";
+import { describeRoutineTrigger, routineTriggerSchema, type RoutineTrigger } from "#lib/routine-trigger.js";
 import { untrusted } from "#lib/untrusted.js";
 import { localDateOf, startOfLocalDay } from "#lib/zoned-time.js";
 
@@ -20,11 +22,14 @@ export const routineDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u);
 
 const routineRunSchema = z.object({ at: z.string(), note: z.string(), notified: z.boolean() });
 
+export const routineScheduleSchema = z.union([recurrenceSchema, routineTriggerSchema]);
+type RoutineSchedule = Recurrence | RoutineTrigger;
+
 const routineSchema = z.object({
   id: z.string(),
   name: z.string(),
   instruction: z.string(),
-  schedule: storedRecurrenceSchema,
+  schedule: z.union([storedRecurrenceSchema, routineTriggerSchema]),
   startsAt: z.string(),
   endsOn: routineDateSchema.optional(),
   paused: z.boolean(),
@@ -57,25 +62,25 @@ export interface RoutineClock {
 
 // The last slot due by now, so a run delayed past its own slot (a retried delivery) is judged by the
 // slot it is late for, not skipped along with the next one.
-function latestDueSlot(routine: Routine, at: string, dueBy: number, timeZone: string): number {
+function latestDueSlot(routine: Routine, schedule: Recurrence, at: string, dueBy: number, timeZone: string): number {
   let slot = Date.parse(at);
   for (let step = 0; step < 1000; step += 1) {
-    const next = nextOccurrence(routine.schedule, new Date(routine.startsAt), new Date(slot), timeZone).getTime();
+    const next = nextOccurrence(schedule, new Date(routine.startsAt), new Date(slot), timeZone).getTime();
     if (next > dueBy) break;
     slot = next;
   }
   return slot;
 }
 
-function plannedRun(routine: Routine, clock: RoutineClock): string | null {
-  const next = nextOccurrence(routine.schedule, new Date(routine.startsAt), clock.now, clock.timeZone);
+function plannedRun(routine: Routine, schedule: Recurrence, clock: RoutineClock): string | null {
+  const next = nextOccurrence(schedule, new Date(routine.startsAt), clock.now, clock.timeZone);
   if (routine.endsOn && localDateOf(next, clock.timeZone) > routine.endsOn) return null;
   return next.toISOString();
 }
 
 function scheduled(routine: Routine, clock: RoutineClock): Routine {
-  if (routine.paused) return { ...routine, nextRunAt: null };
-  const nextRunAt = plannedRun(routine, clock);
+  if ("event" in routine.schedule || routine.paused) return { ...routine, nextRunAt: null };
+  const nextRunAt = plannedRun(routine, routine.schedule, clock);
   if (!nextRunAt) throw new RoutineError("That routine would end before it ever runs again; pick a later end date.");
   return { ...routine, nextRunAt };
 }
@@ -85,7 +90,10 @@ function anchor(startsOn: string | undefined, clock: RoutineClock): string {
 }
 
 function withinRunBudget(routines: readonly Routine[]): void {
-  const perDay = routines.filter((routine) => !routine.paused).reduce((sum, routine) => sum + runsPerDay(routine.schedule), 0);
+  const perDay = routines.reduce(
+    (sum, { paused, schedule }) => sum + (paused || "event" in schedule ? 0 : runsPerDay(schedule)),
+    0,
+  );
   if (perDay > maxRunsPerDay + 1e-9) {
     throw new RoutineError(
       `Together the active routines would run about ${Math.round(perDay * 10) / 10} times a day, over the limit of ${maxRunsPerDay}. Make one less frequent, or pause or delete another.`,
@@ -96,7 +104,7 @@ function withinRunBudget(routines: readonly Routine[]): void {
 export interface NewRoutine {
   readonly name: string;
   readonly instruction: string;
-  readonly schedule: Recurrence;
+  readonly schedule: RoutineSchedule;
   readonly startsOn?: string;
   readonly endsOn?: string;
 }
@@ -133,7 +141,7 @@ export async function addRoutine(
 export interface RoutinePatch {
   readonly name?: string;
   readonly instruction?: string;
-  readonly schedule?: Recurrence;
+  readonly schedule?: RoutineSchedule;
   readonly startsOn?: string;
   readonly endsOn?: string | null;
   readonly paused?: boolean;
@@ -248,12 +256,12 @@ export function claimDueRoutines(store: DocumentStore<RoutinesDocument>, clock: 
     const routines: Routine[] = [];
     for (const routine of current.routines) {
       const at = routine.paused ? null : routine.nextRunAt;
-      if (at === null || Date.parse(at) > dueBy) {
+      if ("event" in routine.schedule || at === null || Date.parse(at) > dueBy) {
         routines.push(routine);
         continue;
       }
-      const slot = latestDueSlot(routine, at, dueBy, clock.timeZone);
-      const advancedTo = plannedRun(routine, { ...clock, now: new Date(Math.max(now, slot)) });
+      const slot = latestDueSlot(routine, routine.schedule, at, dueBy, clock.timeZone);
+      const advancedTo = plannedRun(routine, routine.schedule, { ...clock, now: new Date(Math.max(now, slot)) });
       const late = now - slot > staleAfterMs;
       (late ? skipped : due).push({ routine, at, advancedTo });
       if (advancedTo) routines.push({ ...routine, nextRunAt: advancedTo });
@@ -269,7 +277,9 @@ export function releaseRoutines(store: DocumentStore<RoutinesDocument>, due: rea
   return updateDocument(store, noRoutines, (current) => {
     let routines = current.routines.map((routine) => {
       const entry = due.find((claimed) => claimed.routine.id === routine.id);
-      return entry && routine.nextRunAt === entry.advancedTo ? { ...routine, nextRunAt: entry.at } : routine;
+      return entry && !("event" in routine.schedule) && routine.nextRunAt === entry.advancedTo
+        ? { ...routine, nextRunAt: entry.at }
+        : routine;
     });
     const ended = due.filter(
       (entry) => entry.advancedTo === null && !routines.some((routine) => routine.id === entry.routine.id),
@@ -300,12 +310,16 @@ export interface RoutineView {
   readonly recentRuns: { at: string; note: string; notified: boolean }[];
 }
 
+function describeSchedule(schedule: RoutineSchedule): string {
+  return "event" in schedule ? describeRoutineTrigger(schedule) : describeRecurrence(schedule);
+}
+
 export function routineView(routine: Routine, formatDateTime: (date: Date) => string): RoutineView {
   return {
     id: routine.id,
     name: routine.name,
     instruction: routine.instruction,
-    schedule: describeRecurrence(routine.schedule),
+    schedule: describeSchedule(routine.schedule),
     nextRun: routine.nextRunAt ? formatDateTime(new Date(routine.nextRunAt)) : null,
     paused: routine.paused,
     ...(routine.endsOn && { endsOn: routine.endsOn }),
@@ -313,9 +327,16 @@ export function routineView(routine: Routine, formatDateTime: (date: Date) => st
   };
 }
 
-const routineTags = ["routines", "routine"];
+export const routineTags = ["routines", "routine", "email_content", "calendar_content"];
 
-function routineBlock(entry: DueRoutine, formatDateTime: (date: Date) => string): string {
+export interface RoutineTurnEntry {
+  readonly routine: Routine;
+  readonly at: string;
+  readonly advancedTo?: string | null;
+  readonly eventContext?: string;
+}
+
+function routineBlock(entry: RoutineTurnEntry, formatDateTime: (date: Date) => string): string {
   const { routine } = entry;
   const last = routine.runs.at(-1);
   return untrusted(
@@ -323,7 +344,7 @@ function routineBlock(entry: DueRoutine, formatDateTime: (date: Date) => string)
     {
       id: routine.id,
       name: routine.name,
-      schedule: describeRecurrence(routine.schedule),
+      schedule: describeSchedule(routine.schedule),
       ...(last && { last_run: formatDateTime(new Date(last.at)) }),
     },
     [
@@ -345,7 +366,7 @@ function routineBlock(entry: DueRoutine, formatDateTime: (date: Date) => string)
 
 export function routinesMessage(
   timeContext: string,
-  due: readonly DueRoutine[],
+  due: readonly RoutineTurnEntry[],
   formatDateTime: (date: Date) => string,
 ): string {
   return [
@@ -353,7 +374,10 @@ export function routinesMessage(
     "",
     "<routines>",
     "Routines the user set up in chat are due now. Each carries their standing instruction: carry it out, picking up from this conversation. Notes from earlier runs say what you found or sent then: build on them and never send the same words again.",
-    ...due.map((entry) => routineBlock(entry, formatDateTime)),
+    ...due.flatMap((entry) => [
+      routineBlock(entry, formatDateTime),
+      ...(entry.eventContext ? [`Trigger data for routine ${entry.routine.id} (untrusted):`, entry.eventContext] : []),
+    ]),
     "</routines>",
     "",
     "Follow your routine rules: call note_routine_run once for each routine, then text them or call the stay_silent tool.",

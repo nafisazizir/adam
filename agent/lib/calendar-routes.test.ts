@@ -6,7 +6,10 @@ import type { SessionAuthContext } from "eve/context";
 import { CalendarTooLargeError, type CalendarReader } from "#lib/calendar-changes.js";
 import { calendarChannelTokens } from "#lib/calendar-push.js";
 import { calendarPushHandler, calendarRunHandler, type CalendarPushDeps } from "#lib/calendar-routes.js";
-import { GoogleApiError, GoogleNeedsConnectingError } from "#lib/google.js";
+import { eventRoutineRunner, type EventRoutineRunner } from "#lib/event-routine-runner.js";
+import { GoogleApiError, GoogleNeedsConnectingError, type EventRevision } from "#lib/google.js";
+import { memoryDocumentStore } from "#lib/json-document.js";
+import { addRoutine, type RoutinesDocument } from "#lib/routines.js";
 import { memoryCache, type SharedCache } from "#lib/shared-cache.js";
 
 const tokens = calendarChannelTokens("secret");
@@ -98,10 +101,15 @@ function runRequest(body: unknown): Request {
   });
 }
 
-function runHandler(options: { cache?: SharedCache; listed?: boolean; reader?: CalendarReader; signed?: boolean } = {}) {
+function runHandler(options: {
+  cache?: SharedCache; listed?: boolean; reader?: CalendarReader; signed?: boolean;
+  routines?: EventRoutineRunner; now?: () => number;
+} = {}) {
   const delivered: { message: string; auth: SessionAuthContext }[] = [];
   const handler = calendarRunHandler({
     cache: options.cache ?? memoryCache(),
+    ...(options.routines && { routines: options.routines }),
+    ...(options.now && { now: options.now }),
     timeContext: () => "<current_time>now</current_time>",
     verify: async () => options.signed ?? true,
     isListed: async () => options.listed ?? true,
@@ -216,4 +224,57 @@ test("a change someone else made reaches the home thread as the owner, under the
   assert.match(delivered[0]?.message ?? "", /New invitation/u);
   assert.equal(delivered[0]?.auth.authenticator, "calendar");
   assert.equal(delivered[0]?.auth.principalId, owner.principalId);
+});
+
+test("event routine webhook: a calendar change triggers the routine, but initial sync and unchanged data do not", async () => {
+  const now = new Date("2026-10-26T00:00:05Z");
+  const timeZone = "Australia/Brisbane";
+  const cache = memoryCache();
+  const routines = memoryDocumentStore<RoutinesDocument>();
+  await addRoutine(routines, {
+    name: "Calendar watch", instruction: "Summarize the change.", schedule: { event: "calendar" },
+  }, { now, timeZone });
+  const event: EventRevision = {
+    id: "e1", updated: "2026-10-26T00:00:00Z", cancelled: false, ordinary: true, organizedByOwner: false,
+    organizer: "sam@example.com", recurring: false, seriesUntil: null, instanceOf: null, originalStart: null, declinedBy: [],
+    event: {
+      account: "work", calendarId: "primary", calendar: "work", id: "e1", title: "Design review </routines>",
+      start: { allDay: false, at: new Date("2026-10-27T01:00:00Z") },
+      end: { allDay: false, at: new Date("2026-10-27T02:00:00Z") },
+      location: "Room 1", description: "", organizer: "Sam", attendees: [], myResponse: "accepted", link: null, meetLink: null,
+    },
+  };
+  const moved = {
+    ...event, updated: "2026-10-26T00:00:01Z", event: { ...event.event!, location: "Room 2" },
+  };
+  const { handler, delivered } = runHandler({
+    cache,
+    now: () => now.getTime(),
+    reader: {
+      async changes({ syncToken }) {
+        return { revisions: [syncToken === "s2" || syncToken === "s3" ? moved : event],
+          nextSyncToken: syncToken === null ? "s1" : syncToken === "s1" ? "s2" : "s3", nextPageToken: null };
+      },
+    },
+    routines: eventRoutineRunner({ store: routines, cache, timeZone, timeContext: () => "time", formatDateTime: (d) => d.toISOString() }),
+  });
+  const push = pushHandler();
+  assert.equal((await push.handler(notification())).status, 200);
+  const queued = (push.published[0] as { body: unknown }).body;
+  assert.deepEqual(await (await handler(runRequest(queued))).json(), { ok: true, kind: "started" });
+  assert.deepEqual(await (await handler(runRequest(queued))).json(), { ok: true, kind: "quiet", checked: 1 });
+  assert.equal(delivered.length, 0);
+  console.log("[verify] Calendar initial sync and unchanged revision: no routine turn");
+
+  assert.deepEqual(await (await handler(runRequest(queued))).json(), { ok: true, kind: "delivered", count: 1 });
+  assert.deepEqual(delivered.map((turn) => turn.auth.authenticator), ["routines", "calendar"]);
+  assert.equal(delivered[0]!.auth.principalId, owner.principalId);
+  assert.match(delivered[0]!.message, /<calendar_content account="work" id="e1">/u);
+  assert.match(delivered[0]!.message, /Location: Room 2/u);
+  assert.equal(delivered[0]!.message.match(/<\/routines>/gu)?.length, 1);
+  console.log("[verify] Calendar event moved: one routine turn with the new location");
+
+  assert.deepEqual(await (await handler(runRequest(queued))).json(), { ok: true, kind: "quiet", checked: 1 });
+  assert.equal(delivered.length, 2);
+  console.log("[verify] Replayed calendar revision: no additional turns");
 });
