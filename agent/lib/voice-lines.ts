@@ -1,7 +1,10 @@
+import { elevenLabsHandoffVariables } from "#lib/elevenlabs-handoff.js";
 import { env } from "#lib/env.js";
+import type { HandoffCall } from "#lib/outbound-call.js";
 import { configuredOutboundLine } from "#lib/ring-owner.js";
-import { placeVapiCall, vapiLine } from "#lib/vapi.js";
-import { type OutboundCall, type PlacedCall, placeOutboundCall } from "#lib/voice.js";
+import { placeVapiCall, placeVapiHandoffCall, vapiLine } from "#lib/vapi.js";
+import { blobVoiceAgentStore } from "#lib/voice-agent-store.js";
+import { type OutboundCall, type PlacedCall, placeElevenLabsHandoffCall, placeOutboundCall } from "#lib/voice.js";
 
 export type VoiceProviderName = typeof env.VOICE_PROVIDER;
 
@@ -33,4 +36,17 @@ export function configuredVoiceLine(provider: VoiceProviderName = env.VOICE_PROV
 
 export function placeOnLine(line: VoiceLine, call: OutboundCall): Promise<PlacedCall> {
   return line.place(call);
+}
+
+export async function configuredHandoffLine(provider: VoiceProviderName = env.VOICE_PROVIDER) {
+  if (provider === "vapi") {
+    const line = configuredVapiLine();
+    return line && ((call: HandoffCall) => placeVapiHandoffCall({ ...line, eventsUrl: env.vapiHandoffEventsUrl }, call));
+  }
+  const line = configuredOutboundLine();
+  if (!line) return null;
+  const { handoffAgentId, agentId } = await blobVoiceAgentStore.read();
+  return handoffAgentId && handoffAgentId !== agentId
+    ? (call: HandoffCall) => placeElevenLabsHandoffCall(line, handoffAgentId, call.toNumber, elevenLabsHandoffVariables(call))
+    : null;
 }

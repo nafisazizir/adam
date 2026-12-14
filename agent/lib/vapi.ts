@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { type HandoffCall, handoffBriefing, maxHandoffSeconds } from "#lib/outbound-call.js";
 import {
   type CallBriefing,
   type CallDirection,
@@ -102,14 +103,65 @@ const placedSchema = z.object({ id: z.string().min(1) });
 // Thrown as CallNotPlaced only when Vapi refused before dialling (a 4xx); anything else may follow a
 // call that went out.
 export async function placeVapiCall(line: VapiLine, call: OutboundCall, fetchImpl: Fetch = fetch): Promise<PlacedCall> {
+  return dialVapi(line, call.toNumber, vapiAssistant(call.briefing, line), fetchImpl);
+}
+
+export function vapiHandoffAssistant(call: HandoffCall, line: VapiLine) {
+  const briefing = handoffBriefing(call,
+    "Once a live human answers, use the transfer tool. It plays your one-line introduction before transferring, so don't speak a separate introduction.",
+  );
+  return {
+    name: "Adam outbound handoff",
+    firstMessageMode: "assistant-waits-for-user",
+    maxDurationSeconds: maxHandoffSeconds,
+    silenceTimeoutSeconds: maxHandoffSeconds,
+    backgroundSound: "off",
+    transcriber: { provider: "deepgram", model: "flux-general-en" },
+    voice: vapiVoice(line),
+    voicemailMessage: "",
+    model: {
+      provider: "openai",
+      model: "gpt-4.1-mini",
+      messages: [{ role: "system", content: briefing }],
+      tools: [
+        { type: "dtmf", messages: [{ type: "request-start", content: "" }] },
+        {
+          type: "voicemail",
+          function: { name: "end_on_voicemail", description: "Silently end when you detect a voicemail system." },
+          messages: [],
+        },
+        { type: "endCall" },
+        {
+          type: "transferCall",
+          destinations: [{
+            type: "number",
+            number: call.ownerNumber,
+            description: "Only after a live human answers.",
+            message: "Hi, I'm Adam, Nafis's automated assistant. I'll put Nafis on now.",
+          }],
+        },
+      ],
+    },
+    analysisPlan: { summaryPlan: { enabled: true } },
+    artifactPlan: { recordingEnabled: false },
+    server: server(line.eventsUrl, line),
+    serverMessages: ["status-update", "end-of-call-report"],
+  };
+}
+
+export function placeVapiHandoffCall(line: VapiLine, call: HandoffCall, fetchImpl: Fetch = fetch): Promise<PlacedCall> {
+  return dialVapi(line, call.toNumber, vapiHandoffAssistant(call, line), fetchImpl);
+}
+
+async function dialVapi(line: VapiLine, toNumber: string, assistant: unknown, fetchImpl: Fetch): Promise<PlacedCall> {
   const path = "/call";
   const response = await fetchImpl(`${apiBase}${path}`, {
     method: "POST",
     headers: { authorization: `Bearer ${line.apiKey}`, "content-type": "application/json" },
     body: JSON.stringify({
       phoneNumberId: line.phoneNumberId,
-      customer: { number: call.toNumber },
-      assistant: vapiAssistant(call.briefing, line),
+      customer: { number: toNumber },
+      assistant,
     }),
   });
   if (!response.ok) {

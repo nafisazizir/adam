@@ -25,6 +25,7 @@ try {
       startUrl: env.callsStartUrl,
       askUrl: env.callsAskUrl,
       endedUrl: env.callsEndedUrl,
+      handoffProgressUrl: env.handoffProgressUrl,
       voiceId: env.ELEVENLABS_VOICE_ID,
       phoneNumber: env.CALLS_PHONE_NUMBER,
     },

@@ -300,7 +300,7 @@ async function failure(response: Response, method: string, path: string): Promis
 
 // The voice agent is whichever agent the number answers with, so an outbound call reaches the same
 // agent, tool and webhooks as a call in. Nothing has dialled yet, so every failure here is certain.
-async function outboundNumber(line: OutboundLine, fetchImpl: Fetch) {
+async function outboundNumber(line: OutboundLine, fetchImpl: Fetch, outboundAgentId?: string) {
   const path = "/v1/convai/phone-numbers";
   let numbers: z.infer<typeof phoneNumbersSchema>;
   try {
@@ -314,14 +314,15 @@ async function outboundNumber(line: OutboundLine, fetchImpl: Fetch) {
   }
   const number = numbers.find((candidate) => sameHandle(candidate.phone_number, line.fromNumber));
   if (!number) throw new CallNotPlaced(`${line.fromNumber} is not imported into ElevenLabs`);
-  if (!number.assigned_agent) {
+  const agentId = outboundAgentId ?? number.assigned_agent?.agent_id;
+  if (!agentId) {
     throw new CallNotPlaced(`${line.fromNumber} has no voice agent assigned in ElevenLabs yet`);
   }
   const provider = number.provider ?? "twilio";
   if (provider !== "twilio" && provider !== "sip_trunk") {
     throw new CallNotPlaced(`${line.fromNumber} is a ${provider} number, which Adam can't call out from`);
   }
-  return { id: number.phone_number_id, agentId: number.assigned_agent.agent_id, path: outboundPaths[provider] };
+  return { id: number.phone_number_id, agentId, path: outboundPaths[provider] };
 }
 
 // Sending the initiation data with the call means ElevenLabs skips the start webhook for it, so the
@@ -349,12 +350,33 @@ export async function placeOutboundCall(
   fetchImpl: Fetch = fetch,
 ): Promise<PlacedCall> {
   const number = await outboundNumber(line, fetchImpl);
-  const response = await elevenLabsRequest(line, fetchImpl, "POST", number.path, outboundCallBody(call, number));
+  return dialElevenLabs(line, number.path, outboundCallBody(call, number), fetchImpl);
+}
+
+export async function placeElevenLabsHandoffCall(
+  line: OutboundLine,
+  agentId: string,
+  toNumber: string,
+  dynamicVariables: Record<string, string>,
+  fetchImpl: Fetch = fetch,
+): Promise<PlacedCall> {
+  const number = await outboundNumber(line, fetchImpl, agentId);
+  return dialElevenLabs(line, number.path, {
+    agent_id: number.agentId,
+    agent_phone_number_id: number.id,
+    to_number: toNumber,
+    conversation_initiation_client_data: { dynamic_variables: dynamicVariables },
+    telephony_call_config: { ringing_timeout_secs: ringingTimeoutSecs },
+  }, fetchImpl);
+}
+
+async function dialElevenLabs(line: OutboundLine, path: string, body: unknown, fetchImpl: Fetch): Promise<PlacedCall> {
+  const response = await elevenLabsRequest(line, fetchImpl, "POST", path, body);
   // A 4xx is ElevenLabs refusing the request before dialling; a 5xx may come after it dialled.
   if (response.status >= 400 && response.status < 500) {
-    throw new CallNotPlaced(await failure(response, "POST", number.path));
+    throw new CallNotPlaced(await failure(response, "POST", path));
   }
-  if (!response.ok) throw new Error(await failure(response, "POST", number.path));
+  if (!response.ok) throw new Error(await failure(response, "POST", path));
   const placed = placedSchema.parse(await response.json());
   if (!placed.success) {
     throw new CallNotPlaced(`ElevenLabs did not place the call: ${placed.message ?? "no reason given"}`);

@@ -127,6 +127,26 @@ function memoryStore(initial: VoiceAgentState = {}) {
 
 const creates = (calls: readonly Call[]) => calls.filter((call) => call.method === "POST").map((call) => call.path);
 
+test("handoff provisioning keeps the phone assigned to the inbound agent and reuses the separate handoff agent", async () => {
+  const api = fakeElevenLabs();
+  const state = memoryStore();
+  const phoneNumber = "+12025550123";
+  api.addPhoneNumber(phoneNumber, null);
+  const config = { ...settings, phoneNumber, handoffProgressUrl: "https://adam.test/progress" };
+  const first = await syncVoiceAgent(config, state.store, api.fetchImpl);
+  const handoffAgentId = state.state().handoffAgentId;
+  assert.ok(handoffAgentId);
+  assert.notEqual(handoffAgentId, first.agentId);
+  assert.equal(api.phoneNumbers()[0]?.assigned_agent?.agent_id, first.agentId);
+  assert.equal(api.calls.filter((call) => call.path === "/v1/convai/agents/create").length, 2);
+
+  api.calls.length = 0;
+  await syncVoiceAgent(config, state.store, api.fetchImpl);
+  assert.equal(state.state().handoffAgentId, handoffAgentId);
+  assert.deepEqual(creates(api.calls), []);
+  assert.ok(api.calls.some((call) => call.method === "PATCH" && call.path.endsWith(`/${handoffAgentId}`)));
+});
+
 test("a first run creates the secret, tool, post-call webhook and agent, and saves every id", async () => {
   const api = fakeElevenLabs();
   const memory = memoryStore();

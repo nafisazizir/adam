@@ -27,6 +27,8 @@ export const callsAskPath = "/eve/v1/calls/ask";
 export const callsEndedPath = "/eve/v1/calls/ended";
 export const vapiToolsPath = "/eve/v1/vapi/tools";
 export const vapiEventsPath = "/eve/v1/vapi/events";
+export const handoffProgressPath = "/eve/v1/outbound-calls/progress";
+export const vapiHandoffEventsPath = "/eve/v1/outbound-calls/vapi-events";
 
 // An empty assignment such as `KEY=` in a .env file means unset, not an empty value.
 function blankAsUnset<T extends z.ZodType>(schema: T) {
@@ -152,4 +154,6 @@ export const env = {
   callsEndedUrl: `${parsed.data.BASE_URL}${callsEndedPath}`,
   vapiToolsUrl: `${parsed.data.BASE_URL}${vapiToolsPath}`,
   vapiEventsUrl: `${parsed.data.BASE_URL}${vapiEventsPath}`,
+  handoffProgressUrl: `${parsed.data.BASE_URL}${handoffProgressPath}`,
+  vapiHandoffEventsUrl: `${parsed.data.BASE_URL}${vapiHandoffEventsPath}`,
 };
