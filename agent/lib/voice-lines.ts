@@ -1,4 +1,8 @@
+import { withOwnerMemory } from "#lib/calls.js";
 import { env } from "#lib/env.js";
+import { admittedCallOwner } from "#lib/known-owner.js";
+import type { KnownOwner } from "#lib/owner.js";
+import { readOwnerMemoryFacts } from "#lib/owner-memory.js";
 import { configuredOutboundLine } from "#lib/ring-owner.js";
 import { placeVapiCall, vapiLine } from "#lib/vapi.js";
 import { type OutboundCall, type PlacedCall, placeOutboundCall } from "#lib/voice.js";
@@ -8,7 +12,7 @@ export type VoiceProviderName = typeof env.VOICE_PROVIDER;
 // One line out per voice vendor; whichever is picked, the call lands in the same thread.
 export interface VoiceLine {
   readonly provider: VoiceProviderName;
-  readonly place: (call: OutboundCall) => Promise<PlacedCall>;
+  readonly place: (call: OutboundCall, owner: KnownOwner) => Promise<PlacedCall>;
 }
 
 export function configuredVapiLine() {
@@ -28,9 +32,16 @@ export function configuredVoiceLine(provider: VoiceProviderName = env.VOICE_PROV
     return line && { provider, place: (call) => placeVapiCall(line, call) };
   }
   const line = configuredOutboundLine();
-  return line && { provider, place: (call) => placeOutboundCall(line, call) };
+  return line && {
+    provider,
+    async place(call, owner) {
+      const admitted = admittedCallOwner(call.toNumber, owner);
+      const facts = admitted ? await readOwnerMemoryFacts(admitted) : [];
+      return placeOutboundCall(line, { ...call, briefing: withOwnerMemory(call.briefing, facts) });
+    },
+  };
 }
 
-export function placeOnLine(line: VoiceLine, call: OutboundCall): Promise<PlacedCall> {
-  return line.place(call);
+export function placeOnLine(line: VoiceLine, call: OutboundCall, owner: KnownOwner): Promise<PlacedCall> {
+  return line.place(call, owner);
 }
