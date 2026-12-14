@@ -116,7 +116,7 @@ export function parseVapiHandoffEvent(body: unknown): HandoffEvent | null {
   return {
     ...base,
     stage: voicemail ? "voicemail" : failed ? "failed" : "ended",
-    summary: recap || failureSummary || null,
+    summary: [failureSummary, recap].filter(Boolean).join(" ") || null,
     ...(recap && { hasFinalRecap: true }),
   };
 }

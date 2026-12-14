@@ -124,6 +124,11 @@ test("Vapi claims one real recap even after a terminal status, and drops a late 
     stored.clear();
     assert.ok(await claimHandoffEvent(store, recap));
     assert.equal(await claimHandoffEvent(store, early), null);
+    const message = handoffUpdateMessage(recap);
+    assert.match(message, /Reached the reservations desk\./u);
+    if (endedReason === "call.forwarding.operator-busy") {
+      assert.match(message, /Your line was busy during the transfer\./u);
+    }
   }
 });
 
